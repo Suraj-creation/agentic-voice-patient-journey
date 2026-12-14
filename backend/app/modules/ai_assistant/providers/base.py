@@ -7,6 +7,22 @@ from app.modules.ai_assistant.entities import ExtractedEntities
 from app.modules.ai_assistant.intent import AssistantIntent
 
 
+class LLMToolCall(BaseModel):
+    """Structured tool invocation requested by an LLM planner step."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class LLMPlanDecision(BaseModel):
+    """Result of a single agent planning step (either tool calls or final reply)."""
+
+    tool_calls: list[LLMToolCall] = Field(default_factory=list)
+    reply_text: str | None = None
+    is_final: bool = True
+
+
 class LLMMessage(BaseModel):
     role: str
     content: str
@@ -44,3 +60,15 @@ class LLMProvider(ABC):
         draft_reply: str,
     ) -> str:
         """Produce a grounded multilingual response using verified tool outputs."""
+
+    def plan_next_step(
+        self,
+        *,
+        system_prompt: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        language: str,
+    ) -> LLMPlanDecision:
+        """Select next structured tool call(s) or emit a final reply (default: finish turn)."""
+        del system_prompt, messages, tools, language
+        return LLMPlanDecision(tool_calls=[], reply_text=None, is_final=True)

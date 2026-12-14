@@ -20,6 +20,8 @@ SENSITIVE_KEYS = {
     "phone",
     "address",
     "gemini_api_key",
+    "azure_openai_api_key",
+    "openai_api_key",
     "policy_number",
     "policy_number_synthetic",
 }

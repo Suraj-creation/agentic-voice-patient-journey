@@ -1,5 +1,6 @@
 """Central SQLAlchemy model registry for Alembic metadata discovery."""
 
+from app.agent.models import AgentCheckpoint, AgentExecutionState
 from app.modules.ai_assistant.models import AIActionProposal, AIConversation, AIMessage
 from app.modules.appointments.models import Appointment
 from app.modules.auth.models import User
@@ -35,4 +36,6 @@ __all__ = [
     "AIActionProposal",
     "KnowledgeDocument",
     "KnowledgeChunk",
+    "AgentCheckpoint",
+    "AgentExecutionState",
 ]

@@ -33,6 +33,9 @@ import type {
   UserRead,
   VerificationStatus,
   VisitRead,
+  VoiceSynthesizeResponse,
+  VoiceTranscribeResponse,
+  VoiceTurnResponse,
 } from "@/types/api";
 import type { HealthResponse } from "@/types/health";
 
@@ -431,6 +434,35 @@ export const api = {
     rejectProposal: (proposalId: string) =>
       request<AIActionProposalRead>(`/assistant/proposals/${proposalId}/reject`, {
         method: "POST",
+      }),
+    transcribeVoice: (payload: {
+      audio_base64: string;
+      mime_type: string;
+      filename?: string;
+      language?: string;
+    }) =>
+      request<VoiceTranscribeResponse>("/assistant/voice/transcribe", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    sendVoice: (
+      conversationId: string,
+      payload: {
+        audio_base64: string;
+        mime_type: string;
+        filename?: string;
+        language?: string;
+        synthesize_audio?: boolean;
+      }
+    ) =>
+      request<VoiceTurnResponse>(`/assistant/conversations/${conversationId}/voice`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    synthesizeVoice: (payload: { text: string; language?: string; voice?: string }) =>
+      request<VoiceSynthesizeResponse>("/assistant/voice/synthesize", {
+        method: "POST",
+        body: JSON.stringify(payload),
       }),
   },
 };

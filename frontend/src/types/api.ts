@@ -305,7 +305,13 @@ export interface AIActionProposalRead {
   conversation_id: string;
   message_id: string;
   journey_id: string | null;
-  action_type: "BOOK_APPOINTMENT" | "CANCEL_APPOINTMENT" | "RESCHEDULE_APPOINTMENT";
+  action_type:
+    | "BOOK_APPOINTMENT"
+    | "CANCEL_APPOINTMENT"
+    | "RESCHEDULE_APPOINTMENT"
+    | "SUBMIT_REGISTRATION"
+    | "CHECK_IN_VISIT"
+    | "UPDATE_PATIENT_PROFILE";
   summary: string;
   payload_json: Record<string, unknown>;
   status: ProposalStatus;
@@ -355,4 +361,29 @@ export interface AIChatTurnResponse {
   conversation: AIConversationRead;
   user_message: AIMessageRead;
   assistant_message: AIMessageRead;
+  activity_status?: string[];
+}
+
+export interface VoiceTranscribeResponse {
+  transcript: string;
+  detected_language: string;
+  confidence: number;
+  needs_clarification: boolean;
+  provider_name: string;
+}
+
+export interface VoiceSynthesizeResponse {
+  audio_base64: string;
+  content_type: string;
+  language: string;
+  provider_name: string;
+  duration_estimate_ms: number | null;
+}
+
+export interface VoiceTurnResponse {
+  transcription: VoiceTranscribeResponse;
+  voice_clarification_required: boolean;
+  clarification_message: string | null;
+  turn: AIChatTurnResponse | null;
+  assistant_audio?: VoiceSynthesizeResponse | null;
 }

@@ -28,13 +28,28 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
 
     # AI Orchestration & Provider Abstraction
-    LLM_PROVIDER: Literal["mock", "gemini"] = "mock"
+    LLM_PROVIDER: Literal["mock", "gemini", "azure_openai", "openai"] = "mock"
     GEMINI_API_KEY: str = ""
     GEMINI_CHAT_MODEL: str = "gemini-2.5-flash"
+    AZURE_OPENAI_ENDPOINT: str = ""
+    AZURE_OPENAI_API_KEY: str = ""
+    AZURE_OPENAI_DEPLOYMENT: str = "gpt-4.1-mini"
+    AZURE_OPENAI_API_VERSION: str = "2025-04-01-preview"
+    OPENAI_API_KEY: str = ""
+    OPENAI_MODEL: str = "gpt-4o-mini"
     LLM_TIMEOUT_SECONDS: float = 15.0
     ACTION_PROPOSAL_TTL_MINUTES: int = 15
     AI_RATE_LIMIT_REQUESTS: int = 30
     AI_RATE_LIMIT_WINDOW_SECONDS: int = 60
+    AGENT_MAX_STEPS: int = 6
+    AGENT_TIMEZONE: str = "Asia/Kolkata"
+
+    # Voice Processing Abstraction (STT / TTS independent of chat deployment)
+    VOICE_PROVIDER: Literal["mock", "azure_openai", "openai"] = "mock"
+    AZURE_OPENAI_STT_DEPLOYMENT: str = ""
+    AZURE_OPENAI_TTS_DEPLOYMENT: str = ""
+    OPENAI_STT_MODEL: str = "whisper-1"
+    OPENAI_TTS_MODEL: str = "gpt-4o-mini-tts"
 
     # RAG & Vector Embeddings (PostgreSQL + pgvector)
     EMBEDDING_PROVIDER: Literal["deterministic", "gemini"] = "deterministic"
@@ -75,6 +90,18 @@ class Settings(BaseSettings):
             raise ValueError("Production requires a strong, non-default JWT_SECRET_KEY.")
         if self.LLM_PROVIDER == "gemini" and not self.GEMINI_API_KEY.strip():
             raise ValueError("GEMINI_API_KEY must be set when LLM_PROVIDER=gemini.")
+        if self.LLM_PROVIDER == "azure_openai":
+            if (
+                not self.AZURE_OPENAI_ENDPOINT.strip()
+                or not self.AZURE_OPENAI_API_KEY.strip()
+                or not self.AZURE_OPENAI_DEPLOYMENT.strip()
+            ):
+                raise ValueError(
+                    "AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY, and AZURE_OPENAI_DEPLOYMENT "
+                    "must be set when LLM_PROVIDER=azure_openai."
+                )
+        if self.LLM_PROVIDER == "openai" and not self.OPENAI_API_KEY.strip():
+            raise ValueError("OPENAI_API_KEY must be set when LLM_PROVIDER=openai.")
         if self.EMBEDDING_PROVIDER == "gemini" and not self.GEMINI_API_KEY.strip():
             raise ValueError("GEMINI_API_KEY must be set when EMBEDDING_PROVIDER=gemini.")
         if self.TRANSLATION_PROVIDER == "gemini" and not self.GEMINI_API_KEY.strip():

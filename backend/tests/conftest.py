@@ -6,11 +6,22 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.core.rate_limit import ai_rate_limiter
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import create_app
+
+
+@pytest.fixture(autouse=True)
+def _default_offline_llm_provider(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
+    """Keep all unit/integration tests deterministic offline unless a test overrides it."""
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    get_settings.cache_clear()
+    try:
+        yield
+    finally:
+        get_settings.cache_clear()
 
 
 @pytest.fixture()
@@ -43,13 +54,22 @@ def db_session() -> Generator[Session, None, None]:
 
 
 @pytest.fixture()
-def client(test_settings: Settings, db_session: Session) -> Generator[TestClient, None, None]:
+def client(
+    test_settings: Settings,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Generator[TestClient, None, None]:
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    get_settings.cache_clear()
     app = create_app(test_settings)
 
     def override_get_db() -> Generator[Session, None, None]:
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
-    with TestClient(app) as test_client:
-        yield test_client
-    app.dependency_overrides.clear()
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.clear()
+        get_settings.cache_clear()

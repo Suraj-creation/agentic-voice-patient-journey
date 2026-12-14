@@ -64,6 +64,8 @@ vi.mock("@/api/client", async (importOriginal) => {
         createOrResume: vi.fn(),
         messages: vi.fn(),
         sendMessage: vi.fn(),
+        sendVoice: vi.fn(),
+        synthesizeVoice: vi.fn(),
         confirmProposal: vi.fn(),
       },
     },
@@ -384,6 +386,246 @@ describe("Patient Journey Assistant Frontend Components", () => {
         screen.getByText(/No clinician-approved translation is available/i)
       ).toBeInTheDocument();
       expect(screen.getByText("Take 10 mg daily.")).toBeInTheDocument();
+    });
+  });
+
+  it("renders AssistantChatPage voice mode, activity status, and mic error recovery", async () => {
+    vi.mocked(api.patients.me).mockResolvedValue({
+      id: "p1",
+      patient_code: "PAT-1",
+      user_id: "u1",
+      first_name: "Priya",
+      last_name: "Rao",
+      date_of_birth: null,
+      phone: null,
+      email: "priya@example.com",
+      preferred_language: "en",
+      address: null,
+      created_at: "2026-12-14T00:00:00Z",
+      updated_at: "2026-12-14T00:00:00Z",
+    });
+    vi.mocked(api.journeys.current).mockRejectedValue(new Error("none"));
+    vi.mocked(api.appointments.list).mockResolvedValue([]);
+    vi.mocked(api.registrations.list).mockResolvedValue([]);
+    vi.mocked(api.assistant.createOrResume).mockResolvedValue({
+      id: "c-voice",
+      user_id: "u1",
+      patient_id: "p1",
+      journey_id: null,
+      language: "en",
+      status: "active",
+      created_at: "2026-12-14T08:00:00Z",
+      updated_at: "2026-12-14T08:00:00Z",
+    });
+    vi.mocked(api.assistant.messages).mockResolvedValue([]);
+    vi.mocked(api.assistant.sendMessage).mockResolvedValue({
+      conversation: {
+        id: "c-voice",
+        user_id: "u1",
+        patient_id: "p1",
+        journey_id: null,
+        language: "en",
+        status: "active",
+        created_at: "2026-12-14T08:00:00Z",
+        updated_at: "2026-12-14T08:05:00Z",
+      },
+      user_message: {
+        id: "m1",
+        conversation_id: "c-voice",
+        sender: "patient",
+        content: "Book Dr. Sharma",
+        detected_language: "en",
+        intent: "book_appointment",
+        extracted_entities_json: {},
+        tool_results_json: [],
+        safety_flagged: false,
+        created_at: "2026-12-14T08:05:00Z",
+        action_proposal: null,
+        citations: [],
+      },
+      assistant_message: {
+        id: "m2",
+        conversation_id: "c-voice",
+        sender: "assistant",
+        content: "Dr. Sharma is available at 11:00 AM.",
+        detected_language: "en",
+        intent: "book_appointment",
+        extracted_entities_json: {},
+        tool_results_json: [],
+        safety_flagged: false,
+        created_at: "2026-12-14T08:05:01Z",
+        action_proposal: null,
+        citations: [],
+      },
+      activity_status: ["Searching doctors...", "Checking availability..."],
+    });
+
+    vi.mocked(api.assistant.synthesizeVoice).mockResolvedValue({
+      audio_base64: "eyJtb2NrX3R0cyI6IHRydWV9",
+      content_type: "application/json",
+      language: "en",
+      provider_name: "mock_tts",
+      duration_estimate_ms: 800,
+    });
+
+    render(
+      <MemoryRouter>
+        <AssistantChatPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^Voice$/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Start voice recording/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Toggle voice playback/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Voice$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Start voice recording/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Microphone recording is unavailable/i)).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Message input"), {
+      target: { value: "Book Dr. Sharma" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Send/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Searching doctors...")).toBeInTheDocument();
+      expect(screen.getByText("Checking availability...")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Play response audio/i }));
+    await waitFor(() => {
+      expect(api.assistant.synthesizeVoice).toHaveBeenCalledWith({
+        text: "Dr. Sharma is available at 11:00 AM.",
+        language: "en",
+      });
+    });
+  });
+
+  it("renders tool badges and interactive alternative slot cards in AssistantChatPage", async () => {
+    vi.mocked(api.journeys.current).mockRejectedValue(new Error("none"));
+    vi.mocked(api.appointments.list).mockResolvedValue([]);
+    vi.mocked(api.registrations.list).mockResolvedValue([]);
+    vi.mocked(api.assistant.createOrResume).mockResolvedValue({
+      id: "c-slots",
+      user_id: "u1",
+      patient_id: "p1",
+      journey_id: null,
+      language: "en",
+      status: "active",
+      created_at: "2026-12-14T08:00:00Z",
+      updated_at: "2026-12-14T08:00:00Z",
+    });
+    vi.mocked(api.assistant.messages).mockResolvedValue([
+      {
+        id: "m-alt",
+        conversation_id: "c-slots",
+        sender: "assistant",
+        content: "11:00 is unavailable. Please select an alternative slot below.",
+        detected_language: "en",
+        intent: "book_appointment",
+        extracted_entities_json: {},
+        tool_results_json: [
+          {
+            tool: "create_pending_booking",
+            success: false,
+            summary: "Slot unavailable",
+            result: {
+              slot_available: false,
+              alternative_slots: [
+                {
+                  doctor_id: "d1",
+                  doctor_name: "Dr. Sharma",
+                  department_id: "dept1",
+                  scheduled_at: "2026-12-18T10:00:00+05:30",
+                  duration_minutes: 30,
+                },
+              ],
+            },
+          },
+        ],
+        safety_flagged: false,
+        created_at: "2026-12-14T08:05:00Z",
+        action_proposal: null,
+        citations: [],
+      },
+    ]);
+    vi.mocked(api.assistant.sendMessage).mockResolvedValue({
+      conversation: {
+        id: "c-slots",
+        user_id: "u1",
+        patient_id: "p1",
+        journey_id: null,
+        language: "en",
+        status: "active",
+        created_at: "2026-12-14T08:00:00Z",
+        updated_at: "2026-12-14T08:06:00Z",
+      },
+      user_message: {
+        id: "m-u",
+        conversation_id: "c-slots",
+        sender: "patient",
+        content: "Book Dr. Sharma at 2026-12-18T10:00:00+05:30",
+        detected_language: "en",
+        intent: "book_appointment",
+        extracted_entities_json: {},
+        tool_results_json: [],
+        safety_flagged: false,
+        created_at: "2026-12-14T08:06:00Z",
+        action_proposal: null,
+        citations: [],
+      },
+      assistant_message: {
+        id: "m-a",
+        conversation_id: "c-slots",
+        sender: "assistant",
+        content: "Please confirm your 10:00 AM booking with Dr. Sharma.",
+        detected_language: "en",
+        intent: "book_appointment",
+        extracted_entities_json: {},
+        tool_results_json: [],
+        safety_flagged: false,
+        created_at: "2026-12-14T08:06:01Z",
+        action_proposal: {
+          id: "prop-10",
+          conversation_id: "c-slots",
+          message_id: "m-a",
+          journey_id: null,
+          action_type: "BOOK_APPOINTMENT",
+          summary: "Book Dr. Sharma at 10:00",
+          payload_json: {},
+          status: "pending",
+          execution_result_json: {},
+          expires_at: "2026-12-14T08:20:00Z",
+          created_at: "2026-12-14T08:06:01Z",
+        },
+        citations: [],
+      },
+      activity_status: ["Waiting for your confirmation..."],
+    });
+
+    render(
+      <MemoryRouter>
+        <AssistantChatPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Prepared booking")).toBeInTheDocument();
+      expect(screen.getByText("Alternative Available Slots")).toBeInTheDocument();
+    });
+
+    const slotBtn = screen.getByRole("button", { name: /Dr\. Sharma/i });
+    fireEvent.click(slotBtn);
+
+    await waitFor(() => {
+      expect(api.assistant.sendMessage).toHaveBeenCalledWith("c-slots", {
+        content: "Book the Dr. Sharma slot at 2026-12-18T10:00:00+05:30",
+        language: "en",
+      });
+      expect(screen.getByRole("button", { name: /Confirm Booking/i })).toBeInTheDocument();
     });
   });
 });

@@ -1,14 +1,15 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
+from app.agent.agent import PatientJourneyAgent
+from app.agent.approval import ApprovalManager
+from app.agent.memory import AgentMemoryStore
 from app.core.config import get_settings
 from app.core.exceptions import (
-    ConflictError,
     ExternalServiceError,
     ForbiddenError,
     NotFoundError,
@@ -16,17 +17,9 @@ from app.core.exceptions import (
 )
 from app.db.base import utc_now
 from app.modules.ai_assistant.context_manager import ContextManager
-from app.modules.ai_assistant.entities import ExtractedEntities, extract_entities_deterministic
-from app.modules.ai_assistant.guardrails import (
-    SYSTEM_PROMPT,
-    check_medical_safety_route,
-    get_insufficient_rag_message,
-)
-from app.modules.ai_assistant.intent import (
-    AssistantIntent,
-    detect_intent_deterministic,
-    detect_language,
-)
+from app.modules.ai_assistant.entities import ExtractedEntities
+from app.modules.ai_assistant.guardrails import get_insufficient_rag_message
+from app.modules.ai_assistant.intent import AssistantIntent, detect_language
 from app.modules.ai_assistant.models import (
     AIActionProposal,
     AIConversation,
@@ -49,6 +42,14 @@ from app.modules.ai_assistant.translation.factory import get_translation_provide
 from app.modules.ai_assistant.translation.languages import normalize_language_code
 from app.modules.ai_assistant.translation.mock import MockMultilingualProvider
 from app.modules.ai_assistant.translation.safety import TranslationSafetyValidator
+from app.modules.ai_assistant.voice.base import (
+    SpeechSynthesisResult,
+    SpeechToTextProvider,
+    SpeechTranscriptionResult,
+    TextToSpeechProvider,
+)
+from app.modules.ai_assistant.voice.factory import get_stt_provider, get_tts_provider
+from app.modules.ai_assistant.voice.providers import decode_and_validate_audio
 from app.modules.appointments.service import AppointmentService
 from app.modules.auth.models import User, UserRole
 from app.modules.journeys.models import JourneyStatus
@@ -552,6 +553,8 @@ class AssistantOrchestrator:
         preferred_language: str | None = None,
         embedding_provider: EmbeddingProvider | None = None,
         translation_provider: TranslationProvider | None = None,
+        reference_now: datetime | None = None,
+        speech_confidence: float | None = None,
     ) -> tuple[AIConversation, AIMessage, AIMessage]:
         AssistantOrchestrator._ensure_patient_caller(actor)
         conv = AssistantOrchestrator.get_conversation_for_actor(
@@ -610,21 +613,24 @@ class AssistantOrchestrator:
             db, actor=actor, journey_id=conv.journey_id
         )
 
-        # Step 1: Intent detection & entity extraction (graceful fallback on API failure/timeout)
-        try:
-            analysis = llm_provider.analyze_turn(
-                system_prompt=SYSTEM_PROMPT,
-                history=history,
-                user_message=english_query_text,
-                context_summary=context_summary,
-            )
-            intent = analysis.intent
-            entities = analysis.entities
-        except ExternalServiceError:
-            intent = detect_intent_deterministic(english_query_text)
-            entities = extract_entities_deterministic(english_query_text)
-
-        entities.detected_language = target_language
+        # Step 1-3: Run stateful LangGraph Patient Journey Agent
+        agent_out = PatientJourneyAgent.run_turn(
+            db,
+            actor=actor,
+            patient_id=patient.id,
+            conv=conv,
+            prior_messages=prior_messages,
+            history=history,
+            user_input=content,
+            normalized_english_input=english_query_text,
+            target_language=target_language,
+            context_summary=context_summary,
+            llm_provider=llm_provider,
+            embedding_provider=embedder,
+            reference_now=reference_now,
+            speech_confidence=speech_confidence,
+        )
+        intent = agent_out.assistant_intent
 
         user_msg = AIMessage(
             conversation_id=conv.id,
@@ -632,21 +638,20 @@ class AssistantOrchestrator:
             content=content.strip(),
             detected_language=target_language,
             intent=intent.value,
-            extracted_entities_json=entities.model_dump(mode="json"),
+            extracted_entities_json=agent_out.extracted_entities,
         )
         db.add(user_msg)
         db.flush()
 
         # Step 2: Medical safety guardrail
-        safety_reply = check_medical_safety_route(intent, target_language)
-        if safety_reply is not None:
+        if agent_out.safety_flagged:
             assistant_msg = AIMessage(
                 conversation_id=conv.id,
                 sender=MessageSender.ASSISTANT,
-                content=safety_reply,
+                content=agent_out.reply_text,
                 detected_language=target_language,
                 intent=intent.value,
-                extracted_entities_json=entities.model_dump(mode="json"),
+                extracted_entities_json=agent_out.extracted_entities,
                 tool_results_json=[],
                 safety_flagged=True,
             )
@@ -656,54 +661,20 @@ class AssistantOrchestrator:
             db.refresh(conv)
             db.refresh(user_msg)
             db.refresh(assistant_msg)
+            assistant_msg._activity_status = agent_out.activity_status  # type: ignore[attr-defined]
             return conv, user_msg, assistant_msg
 
-        # Step 3: Execute controlled backend tools & RAG retrieval
-        try:
-            (
-                draft_reply,
-                tool_results,
-                proposal_draft,
-                skip_llm_rewrite,
-                skip_translation,
-            ) = AssistantOrchestrator._handle_intent_and_tools(
-                db,
-                actor=actor,
-                conv=conv,
-                intent=intent,
-                entities=entities,
-                context_summary=context_summary,
-                user_text=content,
-                english_query_text=english_query_text,
-                target_language=target_language,
-                embedding_provider=embedder,
+        final_text = agent_out.reply_text
+        tool_results = agent_out.tool_results
+        proposal_draft = agent_out.proposal_draft
+
+        if (
+            target_language != "en"
+            and not agent_out.skip_translation
+            and (
+                isinstance(llm_provider, MockLLMProvider)
+                or detect_language(final_text) == "en"
             )
-        except (ValidationError, ValidationDomainError) as exc:
-            draft_reply = f"I could not process that request cleanly: {exc}"
-            tool_results = []
-            proposal_draft = None
-            skip_llm_rewrite = False
-            skip_translation = False
-
-        # Step 4: LLM response generation & safe translation validation
-        if skip_llm_rewrite:
-            final_text = draft_reply
-        else:
-            try:
-                final_text = llm_provider.generate_response(
-                    system_prompt=SYSTEM_PROMPT,
-                    history=history,
-                    user_message=content,
-                    language=target_language,
-                    context_summary=context_summary,
-                    tool_results=tool_results,
-                    draft_reply=draft_reply,
-                )
-            except ExternalServiceError:
-                final_text = draft_reply
-
-        if target_language != "en" and not skip_translation and (
-            isinstance(llm_provider, MockLLMProvider) or final_text == draft_reply
         ):
             try:
                 tr_result = translator.translate(
@@ -734,7 +705,7 @@ class AssistantOrchestrator:
             content=final_text,
             detected_language=target_language,
             intent=intent.value,
-            extracted_entities_json=entities.model_dump(mode="json"),
+            extracted_entities_json=agent_out.extracted_entities,
             tool_results_json=tool_results,
             safety_flagged=False,
         )
@@ -757,12 +728,19 @@ class AssistantOrchestrator:
                 expires_at=utc_now() + timedelta(minutes=settings.ACTION_PROPOSAL_TTL_MINUTES),
             )
             db.add(proposal)
+            db.flush()
+            exec_state = AgentMemoryStore.get_for_actor(
+                db, conversation_id=conv.id, actor=actor
+            )
+            if exec_state is not None:
+                exec_state.pending_proposal_id = proposal.id
 
         conv.updated_at = utc_now()
         db.commit()
         db.refresh(conv)
         db.refresh(user_msg)
         db.refresh(assistant_msg)
+        assistant_msg._activity_status = agent_out.activity_status  # type: ignore[attr-defined]
         return conv, user_msg, assistant_msg
 
     @staticmethod
@@ -770,58 +748,119 @@ class AssistantOrchestrator:
         db: Session, *, proposal_id: UUID, actor: User
     ) -> AIActionProposal:
         AssistantOrchestrator._ensure_patient_caller(actor)
-        proposal = db.get(AIActionProposal, proposal_id)
-        if proposal is None:
-            raise NotFoundError("Action proposal not found.")
-        if proposal.user_id != actor.id:
-            raise ForbiddenError("You do not have permission to confirm this action.")
-        if proposal.status != ProposalStatus.PENDING:
-            raise ConflictError(
-                f"Action proposal has already been processed (status: {proposal.status.value})."
-            )
-
-        expires_at = proposal.expires_at
-        if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
-        if expires_at <= utc_now():
-            proposal.status = ProposalStatus.EXPIRED
-            db.commit()
-            raise ValidationDomainError("This action proposal has expired; please request again.")
-
-        try:
-            if proposal.action_type == ProposalActionType.BOOK_APPOINTMENT:
-                args = BookAppointmentArgs.model_validate(proposal.payload_json)
-                result = AssistantToolkit.book_appointment(db, actor=actor, args=args)
-            else:
-                raise ValidationDomainError("Unsupported proposal action type.")
-        except (ValidationError, ValidationDomainError, ConflictError) as exc:
-            proposal.status = ProposalStatus.FAILED
-            proposal.execution_result_json = {"error": str(exc)}
-            db.commit()
-            raise
-
-        proposal.status = ProposalStatus.EXECUTED
-        proposal.execution_result_json = result
-        db.commit()
-        db.refresh(proposal)
-        return proposal
+        return ApprovalManager.execute_proposal(
+            db, proposal_id=proposal_id, actor=actor
+        )
 
     @staticmethod
     def reject_proposal(
         db: Session, *, proposal_id: UUID, actor: User
     ) -> AIActionProposal:
         AssistantOrchestrator._ensure_patient_caller(actor)
-        proposal = db.get(AIActionProposal, proposal_id)
-        if proposal is None:
-            raise NotFoundError("Action proposal not found.")
-        if proposal.user_id != actor.id:
-            raise ForbiddenError("You do not have permission to reject this action.")
-        if proposal.status != ProposalStatus.PENDING:
-            raise ConflictError(
-                f"Action proposal has already been processed (status: {proposal.status.value})."
-            )
+        return ApprovalManager.reject_proposal(
+            db, proposal_id=proposal_id, actor=actor
+        )
 
-        proposal.status = ProposalStatus.REJECTED
-        db.commit()
-        db.refresh(proposal)
-        return proposal
+    @staticmethod
+    def transcribe_audio(
+        *,
+        actor: User,
+        audio_base64: str,
+        mime_type: str,
+        filename: str = "recording.webm",
+        language_hint: str | None = None,
+        stt_provider: SpeechToTextProvider | None = None,
+    ) -> SpeechTranscriptionResult:
+        AssistantOrchestrator._ensure_patient_caller(actor)
+        audio_bytes, clean_mime = decode_and_validate_audio(audio_base64, mime_type)
+        provider = stt_provider or get_stt_provider()
+        return provider.transcribe(
+            audio_bytes=audio_bytes,
+            mime_type=clean_mime,
+            filename=filename,
+            language_hint=language_hint,
+        )
+
+    @staticmethod
+    def synthesize_speech(
+        *,
+        actor: User,
+        text: str,
+        language: str = "en",
+        voice: str | None = None,
+        tts_provider: TextToSpeechProvider | None = None,
+    ) -> SpeechSynthesisResult:
+        AssistantOrchestrator._ensure_patient_caller(actor)
+        provider = tts_provider or get_tts_provider()
+        return provider.synthesize(text=text, language=language, voice=voice)
+
+    @staticmethod
+    def process_voice_turn(
+        db: Session,
+        *,
+        conversation_id: UUID,
+        actor: User,
+        audio_base64: str,
+        mime_type: str,
+        filename: str = "recording.webm",
+        preferred_language: str | None = None,
+        llm_provider: LLMProvider,
+        stt_provider: SpeechToTextProvider | None = None,
+        tts_provider: TextToSpeechProvider | None = None,
+        synthesize_audio: bool = True,
+    ) -> tuple[
+        SpeechTranscriptionResult,
+        bool,
+        str | None,
+        tuple[AIConversation, AIMessage, AIMessage] | None,
+        SpeechSynthesisResult | None,
+    ]:
+        AssistantOrchestrator._ensure_patient_caller(actor)
+        AssistantOrchestrator.get_conversation_for_actor(
+            db, conversation_id=conversation_id, actor=actor
+        )
+        stt_res = AssistantOrchestrator.transcribe_audio(
+            actor=actor,
+            audio_base64=audio_base64,
+            mime_type=mime_type,
+            filename=filename,
+            language_hint=preferred_language,
+            stt_provider=stt_provider,
+        )
+        if stt_res.needs_clarification and not stt_res.text:
+            clarif_prompt = (
+                "I could not transcribe your speech clearly. Please speak again or type "
+                "your message."
+            )
+            audio_out = None
+            if synthesize_audio:
+                try:
+                    audio_out = (tts_provider or get_tts_provider()).synthesize(
+                        text=clarif_prompt,
+                        language=preferred_language or stt_res.detected_language or "en",
+                    )
+                except ExternalServiceError:
+                    audio_out = None
+            return stt_res, True, clarif_prompt, None, audio_out
+
+        effective_lang = preferred_language or stt_res.detected_language
+        turn = AssistantOrchestrator.send_message(
+            db,
+            conversation_id=conversation_id,
+            actor=actor,
+            content=stt_res.text,
+            llm_provider=llm_provider,
+            preferred_language=effective_lang,
+            speech_confidence=stt_res.confidence,
+        )
+        audio_out: SpeechSynthesisResult | None = None
+        if synthesize_audio:
+            _conv, _u, assistant_msg = turn
+            try:
+                audio_out = (tts_provider or get_tts_provider()).synthesize(
+                    text=assistant_msg.content,
+                    language=assistant_msg.detected_language,
+                )
+            except ExternalServiceError:
+                audio_out = None
+        return stt_res, stt_res.needs_clarification, None, turn, audio_out

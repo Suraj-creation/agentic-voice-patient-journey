@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
+from app.agent.memory import AgentMemoryStore
 from app.core.dependencies import get_current_user
 from app.core.rate_limit import require_ai_rate_limit
 from app.db.session import get_db
@@ -11,11 +12,18 @@ from app.modules.ai_assistant.orchestrator import AssistantOrchestrator
 from app.modules.ai_assistant.providers.factory import get_llm_provider
 from app.modules.ai_assistant.schemas import (
     ActionProposalRead,
+    AgentStateSummaryRead,
     ChatMessageCreateRequest,
     ChatMessageRead,
     ChatTurnResponse,
     ConversationCreateRequest,
     ConversationRead,
+    VoiceSynthesizeRequest,
+    VoiceSynthesizeResponse,
+    VoiceTranscribeRequest,
+    VoiceTranscribeResponse,
+    VoiceTurnRequest,
+    VoiceTurnResponse,
 )
 from app.modules.auth.models import User
 
@@ -93,6 +101,7 @@ def send_message(
         conversation=ConversationRead.model_validate(conv),
         user_message=ChatMessageRead.model_validate(user_msg),
         assistant_message=ChatMessageRead.model_validate(assistant_msg),
+        activity_status=list(getattr(assistant_msg, "_activity_status", [])),
     )
 
 
@@ -146,3 +155,134 @@ def reject_proposal(
         db, proposal_id=proposal_id, actor=current_user
     )
     return ActionProposalRead.model_validate(proposal)
+
+
+@router.get(
+    "/conversations/{conversation_id}/state",
+    response_model=AgentStateSummaryRead,
+    summary="Retrieve persistent agent execution state for a conversation",
+)
+def get_conversation_agent_state(
+    conversation_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AgentStateSummaryRead:
+    state_row = AgentMemoryStore.require_for_actor(
+        db, conversation_id=conversation_id, actor=current_user
+    )
+    return AgentStateSummaryRead.model_validate(state_row)
+
+
+@router.post(
+    "/voice/transcribe",
+    response_model=VoiceTranscribeResponse,
+    summary="Transcribe patient speech audio into text and detected language",
+)
+def transcribe_voice_input(
+    payload: VoiceTranscribeRequest,
+    current_user: Annotated[User, Depends(require_ai_rate_limit)],
+) -> VoiceTranscribeResponse:
+    res = AssistantOrchestrator.transcribe_audio(
+        actor=current_user,
+        audio_base64=payload.audio_base64,
+        mime_type=payload.mime_type,
+        filename=payload.filename,
+        language_hint=payload.language,
+    )
+    return VoiceTranscribeResponse(
+        transcript=res.text,
+        detected_language=res.detected_language,
+        confidence=res.confidence,
+        needs_clarification=res.needs_clarification,
+        provider_name=res.provider_name,
+    )
+
+
+@router.post(
+    "/voice/synthesize",
+    response_model=VoiceSynthesizeResponse,
+    summary="Synthesize assistant response text into playable audio in the target language",
+)
+def synthesize_voice_output(
+    payload: VoiceSynthesizeRequest,
+    current_user: Annotated[User, Depends(require_ai_rate_limit)],
+) -> VoiceSynthesizeResponse:
+    res = AssistantOrchestrator.synthesize_speech(
+        actor=current_user,
+        text=payload.text,
+        language=payload.language,
+        voice=payload.voice,
+    )
+    return VoiceSynthesizeResponse(
+        audio_base64=res.audio_base64,
+        content_type=res.content_type,
+        language=res.language,
+        provider_name=res.provider_name,
+        duration_estimate_ms=res.duration_estimate_ms,
+    )
+
+
+@router.post(
+    "/conversations/{conversation_id}/voice",
+    response_model=VoiceTurnResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Transcribe voice recording and execute a guarded Patient Journey Agent turn",
+)
+def send_voice_message(
+    conversation_id: UUID,
+    payload: VoiceTurnRequest,
+    current_user: Annotated[User, Depends(require_ai_rate_limit)],
+    db: Annotated[Session, Depends(get_db)],
+) -> VoiceTurnResponse:
+    provider = get_llm_provider()
+    stt_res, needs_clarif, clarif_msg, turn, tts_res = AssistantOrchestrator.process_voice_turn(
+        db,
+        conversation_id=conversation_id,
+        actor=current_user,
+        audio_base64=payload.audio_base64,
+        mime_type=payload.mime_type,
+        filename=payload.filename,
+        preferred_language=payload.language,
+        llm_provider=provider,
+        synthesize_audio=payload.synthesize_audio,
+    )
+    transcription_schema = VoiceTranscribeResponse(
+        transcript=stt_res.text,
+        detected_language=stt_res.detected_language,
+        confidence=stt_res.confidence,
+        needs_clarification=stt_res.needs_clarification,
+        provider_name=stt_res.provider_name,
+    )
+    audio_schema = (
+        VoiceSynthesizeResponse(
+            audio_base64=tts_res.audio_base64,
+            content_type=tts_res.content_type,
+            language=tts_res.language,
+            provider_name=tts_res.provider_name,
+            duration_estimate_ms=tts_res.duration_estimate_ms,
+        )
+        if tts_res is not None
+        else None
+    )
+    if turn is None:
+        return VoiceTurnResponse(
+            transcription=transcription_schema,
+            voice_clarification_required=needs_clarif,
+            clarification_message=clarif_msg,
+            turn=None,
+            assistant_audio=audio_schema,
+        )
+
+    conv, user_msg, assistant_msg = turn
+    return VoiceTurnResponse(
+        transcription=transcription_schema,
+        voice_clarification_required=needs_clarif,
+        clarification_message=clarif_msg,
+        turn=ChatTurnResponse(
+            conversation=ConversationRead.model_validate(conv),
+            user_message=ChatMessageRead.model_validate(user_msg),
+            assistant_message=ChatMessageRead.model_validate(assistant_msg),
+            activity_status=list(getattr(assistant_msg, "_activity_status", [])),
+        ),
+        assistant_audio=audio_schema,
+    )
