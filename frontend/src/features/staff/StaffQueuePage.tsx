@@ -1,16 +1,24 @@
-import { Megaphone, Play, Ticket, UserCheck } from "lucide-react";
+import { Megaphone, Play, RefreshCw, Ticket, UserCheck } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 
 import { ApiError, api } from "@/api/client";
+import { DataTable } from "@/components/common/DataTable";
 import {
   EmptyState,
   ErrorAlert,
   LoadingState,
   SuccessAlert,
 } from "@/components/common/FeedbackStates";
-import { Badge } from "@/components/ui/badge";
+import { Field } from "@/components/common/Field";
+import { PageHeader } from "@/components/common/PageHeader";
+import { PersonAvatar } from "@/components/common/PersonAvatar";
+import { SectionCard } from "@/components/common/SectionCard";
+import { StatGrid, StatTile } from "@/components/common/StatTile";
+import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Select } from "@/components/ui/input";
+import { formatHospitalTime } from "@/lib/hospitalTime";
+import { cn } from "@/lib/utils";
 import type {
   DepartmentRead,
   PatientRead,
@@ -27,11 +35,14 @@ export function StaffQueuePage() {
   const [patients, setPatients] = useState<PatientRead[]>([]);
   const [checkInPatientId, setCheckInPatientId] = useState("");
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setError(null);
+    setRefreshing(true);
     try {
       const [depts, vs, pts] = await Promise.all([
         api.departments.list(),
@@ -52,10 +63,12 @@ export function StaffQueuePage() {
       } else {
         setBoard([]);
       }
+      setUpdatedAt(new Date().toISOString());
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Failed to load queue data.");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [selectedDeptId, checkInPatientId]);
 
@@ -106,7 +119,7 @@ export function StaffQueuePage() {
     setSuccess(null);
     try {
       await api.queue.updateStatus(queueId, status);
-      setSuccess(`Updated queue status to ${status}.`);
+      setSuccess(`Ticket marked ${status}.`);
       await loadData();
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Failed to update queue status.");
@@ -129,152 +142,214 @@ export function StaffQueuePage() {
   if (loading) return <LoadingState message="Loading department queue..." />;
 
   const patientMap = new Map(patients.map((p) => [p.id, p]));
+  const visitMap = new Map(visits.map((v) => [v.id, v]));
   const queuedVisitIds = new Set(board.map((b) => b.visit_id).filter(Boolean));
   const waitingCheckIns = visits.filter(
     (v) => v.status === "checked_in" && !queuedVisitIds.has(v.id)
   );
 
+  const countOf = (s: QueueStatus) => board.filter((b) => b.status === s).length;
+  const nameForVisit = (visitId: string | null) => {
+    const visit = visitId ? visitMap.get(visitId) : undefined;
+    const pt = visit ? patientMap.get(visit.patient_id) : undefined;
+    return pt ? { name: `${pt.first_name} ${pt.last_name}`, code: pt.patient_code } : null;
+  };
+  const actions: { status: QueueStatus; label: string; variant: "outline" | "default" | "secondary" | "ghost"; icon?: typeof Play }[] = [
+    { status: "called", label: "Call", variant: "outline", icon: Megaphone },
+    { status: "serving", label: "Serve", variant: "default", icon: Play },
+    { status: "completed", label: "Complete", variant: "secondary" },
+    { status: "skipped", label: "Skip", variant: "ghost" },
+  ];
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Queue Management</h1>
-          <p className="text-xs text-muted-foreground">
-            Check in arrived patients, issue sequential queue tickets, and call next in line.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Select department"
-            value={selectedDeptId}
-            onChange={(e) => setSelectedDeptId(e.target.value)}
-            className="h-9 rounded-md border border-input bg-background px-3 text-xs"
-          >
-            {departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name} ({d.code})
-              </option>
-            ))}
-          </select>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!selectedDeptId}
-            onClick={handleCallNext}
-            className="gap-1.5"
-          >
-            <Megaphone className="h-3.5 w-3.5" /> Call Next Waiting
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title="Queue"
+        description="Check in arrived patients, issue tickets in order, and call the next person in line."
+        actions={
+          <>
+            {updatedAt && (
+              <span className="text-caption text-ink-3">Updated {formatHospitalTime(updatedAt)}</span>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={loadData}
+              disabled={refreshing}
+              aria-label="Refresh queue"
+              className="gap-1.5"
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} aria-hidden="true" />
+              Refresh
+            </Button>
+            <div className="w-56">
+              <Select
+                aria-label="Select department"
+                value={selectedDeptId}
+                onChange={(e) => setSelectedDeptId(e.target.value)}
+              >
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} ({d.code})
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <Button disabled={!selectedDeptId} onClick={handleCallNext} className="gap-1.5">
+              <Megaphone className="h-4 w-4" aria-hidden="true" /> Call Next Waiting
+            </Button>
+          </>
+        }
+      />
 
       <ErrorAlert message={error} />
+      {error && (
+        <Button variant="outline" size="sm" onClick={loadData}>
+          Retry
+        </Button>
+      )}
       <SuccessAlert message={success} />
 
+      <StatGrid>
+        <StatTile label="Waiting" value={countOf("waiting")} tone={countOf("waiting") > 0 ? "warning" : "default"} />
+        <StatTile label="Called" value={countOf("called")} tone={countOf("called") > 0 ? "info" : "default"} />
+        <StatTile label="Being served" value={countOf("serving")} />
+        <StatTile
+          label="Checked in, no ticket"
+          value={waitingCheckIns.length}
+          hint="Across the hospital"
+          tone={waitingCheckIns.length > 0 ? "warning" : "default"}
+        />
+      </StatGrid>
+
       <div className="grid gap-6 lg:grid-cols-12">
-        <Card className="lg:col-span-4 lg:self-start">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <UserCheck className="h-4 w-4 text-primary" /> Quick Check-In & Ticket
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <form onSubmit={handleWalkInCheckIn} className="space-y-3">
-              <select
-                aria-label="Patient to check in"
-                value={checkInPatientId}
-                onChange={(e) => setCheckInPatientId(e.target.value)}
-                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-              >
+        <SectionCard
+          title="Quick check-in"
+          description="Check a patient in and issue a ticket for the selected department."
+          className="lg:col-span-4 lg:self-start"
+        >
+          <form onSubmit={handleWalkInCheckIn} className="space-y-3">
+            <Field id="q-patient" label="Patient">
+              <Select value={checkInPatientId} onChange={(e) => setCheckInPatientId(e.target.value)}>
                 {patients.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.first_name} {p.last_name} ({p.patient_code})
                   </option>
                 ))}
-              </select>
-              <Button type="submit" size="sm" className="w-full" disabled={!checkInPatientId}>
-                Check In & Issue Ticket
-              </Button>
-            </form>
+              </Select>
+            </Field>
+            <Button type="submit" className="w-full gap-1.5" disabled={!checkInPatientId}>
+              <UserCheck className="h-4 w-4" aria-hidden="true" /> Check In & Issue Ticket
+            </Button>
+          </form>
 
-            {waitingCheckIns.length > 0 && (
-              <div className="space-y-2 border-t pt-3 text-xs">
-                <div className="font-semibold text-slate-800">
-                  Checked-In Without Ticket ({waitingCheckIns.length})
-                </div>
+          {waitingCheckIns.length > 0 && (
+            <div className="mt-5 space-y-2 border-t border-line pt-4">
+              <h3 className="text-sm font-semibold text-ink">
+                Checked in without a ticket ({waitingCheckIns.length})
+              </h3>
+              <ul className="space-y-2">
                 {waitingCheckIns.map((v) => {
                   const pt = patientMap.get(v.patient_id);
+                  const name = pt ? `${pt.first_name} ${pt.last_name}` : "Unknown patient";
                   return (
-                    <div key={v.id} className="flex items-center justify-between rounded border p-2">
-                      <span>{pt ? `${pt.first_name} ${pt.last_name}` : v.patient_id}</span>
-                      <Button size="sm" variant="outline" onClick={() => handleAssignTicket(v.id)}>
+                    <li key={v.id} className="flex items-center justify-between gap-2">
+                      <span className="flex min-w-0 items-center gap-2 text-sm text-ink">
+                        <PersonAvatar name={name} size="sm" />
+                        <span className="truncate">{name}</span>
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleAssignTicket(v.id)}
+                        aria-label={`Issue ticket for ${name}`}
+                      >
                         Issue Ticket
                       </Button>
-                    </div>
+                    </li>
                   );
                 })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+              </ul>
+            </div>
+          )}
+        </SectionCard>
 
         <div className="space-y-3 lg:col-span-8">
           {board.length === 0 ? (
             <EmptyState
-              title="Queue Is Clear"
-              description="No waiting or active queue tickets in this department today."
+              icon={Ticket}
+              title="Queue is clear"
+              description="No waiting or active tickets in this department today. Check in a patient to issue the first ticket."
             />
           ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
-              {board.map((item) => (
-                <Card key={item.queue_id}>
-                  <CardContent className="space-y-3 p-4 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="flex items-center gap-1.5 text-base font-bold text-slate-900">
-                        <Ticket className="h-4 w-4 text-primary" />
-                        {item.ticket_code}
-                      </span>
-                      <Badge>{item.status}</Badge>
-                    </div>
-                    <div className="text-muted-foreground">
-                      Queue #{item.queue_number} · Ahead: {item.position_ahead} · Est. ~
-                      {item.estimated_wait_minutes} min (simulated)
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => handleStatusChange(item.queue_id, "called")}
-                        className="gap-1"
-                      >
-                        <Megaphone className="h-3 w-3" /> Call
-                      </Button>
-                      <Button
-                        size="sm"
-                        onClick={() => handleStatusChange(item.queue_id, "serving")}
-                        className="gap-1"
-                      >
-                        <Play className="h-3 w-3" /> Serve
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => handleStatusChange(item.queue_id, "completed")}
-                      >
-                        Complete
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => handleStatusChange(item.queue_id, "skipped")}
-                      >
-                        Skip
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
+            <>
+              <p className="text-sm text-ink-3" aria-live="polite">
+                {board.length} {board.length === 1 ? "ticket" : "tickets"} today
+              </p>
+              <DataTable caption="Department queue board">
+                <thead>
+                  <tr>
+                    <th scope="col">Ticket</th>
+                    <th scope="col">Patient</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" className="num">Ahead</th>
+                    <th scope="col" className="num">Est. wait</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {board.map((item) => {
+                    const who = nameForVisit(item.visit_id);
+                    return (
+                      <tr key={item.queue_id}>
+                        <td className="whitespace-nowrap font-semibold tabular-nums text-ink">
+                          {item.ticket_code}
+                        </td>
+                        <td>
+                          {who ? (
+                            <div className="flex items-center gap-3">
+                              <PersonAvatar name={who.name} size="sm" />
+                              <span>
+                                <span className="block font-medium text-ink">{who.name}</span>
+                                <span className="block text-caption text-ink-3">{who.code}</span>
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-ink-3">Queue #{item.queue_number}</span>
+                          )}
+                        </td>
+                        <td>
+                          <StatusBadge status={item.status} />
+                        </td>
+                        <td className="num">{item.position_ahead}</td>
+                        <td className="num whitespace-nowrap">{item.estimated_wait_minutes} min</td>
+                        <td>
+                          <div className="flex flex-wrap gap-1.5">
+                            {actions.map(({ status, label, variant, icon: Icon }) => (
+                              <Button
+                                key={status}
+                                size="sm"
+                                variant={variant}
+                                disabled={item.status === status}
+                                onClick={() => handleStatusChange(item.queue_id, status)}
+                                aria-label={`${label} ticket ${item.ticket_code}`}
+                                className="gap-1"
+                              >
+                                {Icon && <Icon className="h-3 w-3" aria-hidden="true" />}
+                                {label}
+                              </Button>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </DataTable>
+              <p className="text-caption text-ink-3">
+                Wait times are estimates based on the number of people ahead.
+              </p>
+            </>
           )}
         </div>
       </div>

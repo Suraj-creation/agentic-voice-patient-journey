@@ -14,6 +14,9 @@ class UserRole(str, enum.Enum):
     NURSE = "nurse"
     DOCTOR = "doctor"
     ADMIN = "admin"
+    PHARMACIST = "pharmacist"
+    LAB_TECHNICIAN = "lab_technician"
+    BILLING = "billing"
 
 
 class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):

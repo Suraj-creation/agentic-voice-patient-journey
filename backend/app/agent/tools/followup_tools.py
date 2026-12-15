@@ -52,9 +52,7 @@ class ScheduleFollowUpOutput(BaseModel):
 def _handle_get_followup_schedule(
     ctx: ToolExecutionContext, args: GetFollowUpScheduleInput
 ) -> GetFollowUpScheduleOutput:
-    items = FollowUpService.list_for_actor(
-        ctx.db, actor=ctx.actor, patient_id=args.patient_id
-    )
+    items = FollowUpService.list_for_actor(ctx.db, actor=ctx.actor, patient_id=args.patient_id)
     mapped = [
         FollowUpItem(
             follow_up_id=str(f.id),

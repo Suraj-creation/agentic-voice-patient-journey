@@ -9,6 +9,7 @@ from app.agent.policies import ActionRiskTier
 from app.agent.state import PendingActionDraft
 from app.agent.tool_registry import RegisteredTool, ToolExecutionContext
 from app.core.exceptions import ConflictError, NotFoundError
+from app.core.hospital_time import format_hospital, to_hospital
 from app.modules.appointments.models import Appointment, AppointmentStatus
 from app.modules.appointments.schemas import (
     AppointmentCreate,
@@ -185,7 +186,7 @@ def _handle_create_pending_booking(
 ) -> CreatePendingBookingOutput:
     doctor = DoctorService.get_doctor(ctx.db, doctor_id=args.doctor_id)
     scheduled_utc = _normalize_utc(args.scheduled_at)
-    target_date = scheduled_utc.date()
+    target_date = to_hospital(scheduled_utc).date()  # slot lookup is by hospital-local date
 
     open_slots = AppointmentService.get_available_slots(
         ctx.db, target_date=target_date, doctor_id=doctor.id
@@ -205,7 +206,7 @@ def _handle_create_pending_booking(
         ]
         return CreatePendingBookingOutput(
             summary=(
-                f"{doctor.full_name} is unavailable at {scheduled_utc.isoformat()}. "
+                f"{doctor.full_name} is unavailable at {format_hospital(scheduled_utc)}. "
                 f"Found {len(alternatives)} alternative slot(s)."
             ),
             slot_available=False,
@@ -226,7 +227,7 @@ def _handle_create_pending_booking(
     )
     return CreatePendingBookingOutput(
         summary=(
-            f"{doctor.full_name} is available at {scheduled_utc.isoformat()}. "
+            f"{doctor.full_name} is available at {format_hospital(scheduled_utc)}. "
             "Awaiting explicit patient confirmation."
         ),
         slot_available=True,
@@ -294,7 +295,7 @@ def _handle_confirm_appointment_booking(
         raise
 
     return ConfirmAppointmentBookingOutput(
-        summary=f"Confirmed appointment at {scheduled_utc.isoformat()}.",
+        summary=f"Confirmed appointment at {format_hospital(scheduled_utc)}.",
         already_confirmed=False,
         appointment=_to_appointment_item(appt),
     )
@@ -344,7 +345,7 @@ def _handle_reschedule_appointment(
         ),
     )
     return RescheduleAppointmentOutput(
-        summary=f"Rescheduled appointment to {updated.scheduled_at.isoformat()}.",
+        summary=f"Rescheduled appointment to {format_hospital(updated.scheduled_at)}.",
         appointment=_to_appointment_item(updated),
     )
 

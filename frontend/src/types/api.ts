@@ -1,6 +1,22 @@
-export type UserRole = "patient" | "receptionist" | "nurse" | "doctor" | "admin";
+export type UserRole =
+  | "patient"
+  | "receptionist"
+  | "nurse"
+  | "doctor"
+  | "admin"
+  | "pharmacist"
+  | "lab_technician"
+  | "billing";
 
-export const STAFF_ROLES: UserRole[] = ["receptionist", "nurse", "doctor", "admin"];
+export const STAFF_ROLES: UserRole[] = [
+  "receptionist",
+  "nurse",
+  "doctor",
+  "admin",
+  "pharmacist",
+  "lab_technician",
+  "billing",
+];
 
 export interface UserRead {
   id: string;
@@ -40,6 +56,8 @@ export interface DepartmentRead {
   description: string | null;
   floor_location: string | null;
   is_active: boolean;
+  location?: string | null;
+  symptom_keywords?: string[] | null;
   created_at: string;
   updated_at: string;
 }
@@ -52,6 +70,15 @@ export interface DoctorRead {
   full_name: string;
   specialisation: string;
   is_active: boolean;
+  // Optional profile fields (added in phase 11; absent from older API responses).
+  qualifications?: string | null;
+  bio?: string | null;
+  years_experience?: number | null;
+  languages?: string[] | null;
+  conditions_treated?: string[] | null;
+  consultation_modes?: string[] | null;
+  consultation_fee?: number | null;
+  room?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -342,6 +369,32 @@ export interface SourceCitationRead {
   snippet: string;
 }
 
+export type WorkflowEventType =
+  | "intent_identified"
+  | "tool_execution_completed"
+  | "tool_execution_failed"
+  | "confirmation_required"
+  | "booking_confirmed"
+  | "action_completed"
+  | "human_escalation_required"
+  | "agent_error";
+
+export type WorkflowEventStatus = "done" | "waiting" | "failed";
+
+export interface WorkflowEvent {
+  type: WorkflowEventType;
+  label: string;
+  status: WorkflowEventStatus;
+}
+
+/** A slot the assistant offered this turn; label is hospital time, exactly as in the reply. */
+export interface OfferedSlot {
+  doctor_id: string;
+  doctor_name: string;
+  scheduled_at: string;
+  label: string;
+}
+
 export interface AIMessageRead {
   id: string;
   conversation_id: string;
@@ -355,35 +408,414 @@ export interface AIMessageRead {
   created_at: string;
   action_proposal: AIActionProposalRead | null;
   citations: SourceCitationRead[];
+  workflow_events?: WorkflowEvent[];
+  offered_slots?: OfferedSlot[];
 }
 
 export interface AIChatTurnResponse {
   conversation: AIConversationRead;
   user_message: AIMessageRead;
   assistant_message: AIMessageRead;
-  activity_status?: string[];
 }
 
-export interface VoiceTranscribeResponse {
-  transcript: string;
-  detected_language: string;
-  confidence: number;
-  needs_clarification: boolean;
-  provider_name: string;
+export interface VoiceConsentRead {
+  notice_id: string;
+  notice: string;
+  granted: boolean;
 }
 
-export interface VoiceSynthesizeResponse {
-  audio_base64: string;
-  content_type: string;
-  language: string;
-  provider_name: string;
-  duration_estimate_ms: number | null;
+export interface RealtimeSessionRead {
+  client_secret: string;
+  expires_at: string | number;
+  webrtc_url: string;
+  model: string;
 }
 
-export interface VoiceTurnResponse {
-  transcription: VoiceTranscribeResponse;
-  voice_clarification_required: boolean;
-  clarification_message: string | null;
-  turn: AIChatTurnResponse | null;
-  assistant_audio?: VoiceSynthesizeResponse | null;
+// ---------------------------------------------------------------------------
+// Phase 11: care coordination, lab, pharmacy, billing (mirrors backend schemas)
+// ---------------------------------------------------------------------------
+
+export type CareQueue = "doctor" | "nursing" | "pharmacy" | "lab" | "billing" | "front_desk";
+export type CareTaskKind =
+  | "question"
+  | "consult"
+  | "callback"
+  | "refill"
+  | "report_request"
+  | "billing_query"
+  | "outbound";
+export type CareTaskStatus =
+  | "open"
+  | "in_progress"
+  | "waiting_patient"
+  | "scheduled"
+  | "resolved"
+  | "declined"
+  | "cancelled"
+  | "escalated";
+export type CareTaskPriority = "routine" | "soon" | "urgent";
+export type ConsultMode = "video" | "phone" | "in_person";
+export type MessageVisibility = "patient" | "internal";
+
+export interface CareTaskCreate {
+  patient_id?: string | null;
+  queue?: CareQueue | null;
+  kind: CareTaskKind;
+  subject: string;
+  message: string;
+  assigned_doctor_id?: string | null;
+  consult_mode?: ConsultMode | null;
+  preferred_time?: string | null;
+  priority?: CareTaskPriority;
+  related_id?: string | null;
+}
+
+export interface CareMessagePatientRead {
+  id: string;
+  author_role: string;
+  author_name: string | null;
+  body: string;
+  created_at: string;
+  read_by_patient_at: string | null;
+}
+
+export interface CareMessageStaffRead extends CareMessagePatientRead {
+  visibility: MessageVisibility;
+}
+
+export interface CareTaskPatientRead {
+  id: string;
+  queue: CareQueue;
+  kind: CareTaskKind;
+  subject: string;
+  status: CareTaskStatus;
+  priority: CareTaskPriority;
+  assigned_doctor_id: string | null;
+  assigned_doctor_name: string | null;
+  consult_mode: ConsultMode | null;
+  preferred_time: string | null;
+  scheduled_at: string | null;
+  meeting_url: string | null;
+  created_at: string;
+  updated_at: string;
+  messages: CareMessagePatientRead[];
+  unread_count: number;
+}
+
+export interface CareTaskStaffRead {
+  id: string;
+  patient_id: string;
+  patient_name: string;
+  patient_code: string;
+  queue: CareQueue;
+  kind: CareTaskKind;
+  subject: string;
+  status: CareTaskStatus;
+  priority: CareTaskPriority;
+  assigned_doctor_id: string | null;
+  assigned_doctor_name: string | null;
+  assigned_user_id: string | null;
+  consult_mode: ConsultMode | null;
+  preferred_time: string | null;
+  scheduled_at: string | null;
+  meeting_url: string | null;
+  escalate_after: string;
+  related_id: string | null;
+  created_at: string;
+  updated_at: string;
+  messages: CareMessageStaffRead[];
+}
+
+export interface CareTaskUpdate {
+  status?: CareTaskStatus;
+  scheduled_at?: string | null;
+  assigned_user_id?: string | null;
+  priority?: CareTaskPriority;
+  meeting_url?: string | null;
+}
+
+export interface UnreadMessage {
+  task_id: string;
+  task_subject: string;
+  message_id: string;
+  author_role: string;
+  author_name: string | null;
+  body: string;
+  created_at: string;
+}
+
+export type LabOrderStatus = "ordered" | "scheduled" | "sample_collected" | "resulted" | "released";
+
+export interface LabResultRead {
+  id: string;
+  analyte: string;
+  value: string;
+  unit: string | null;
+  reference_range: string | null;
+  flag: string | null;
+  released_at: string | null;
+}
+
+export interface LabResultInput {
+  analyte: string;
+  value: string;
+  unit?: string | null;
+  reference_range?: string | null;
+  flag?: string | null;
+}
+
+export interface LabOrderPatientRead {
+  id: string;
+  test_name: string;
+  status: LabOrderStatus;
+  ordering_doctor_name: string | null;
+  prep_instructions: string | null;
+  scheduled_at: string | null;
+  released_at: string | null;
+  results: LabResultRead[];
+}
+
+export interface LabOrderStaffRead {
+  id: string;
+  patient_id: string;
+  patient_name: string;
+  ordering_doctor_id: string | null;
+  ordering_doctor_name: string | null;
+  test_name: string;
+  prep_instructions: string | null;
+  status: LabOrderStatus;
+  scheduled_at: string | null;
+  note: string | null;
+  created_at: string;
+  results: LabResultRead[];
+}
+
+export type PrescriptionStatus = "issued" | "sent_to_pharmacy" | "ready" | "dispensed" | "cancelled";
+
+export interface PrescriptionItem {
+  drug: string;
+  strength?: string | null;
+  form?: string | null;
+  dose?: string | null;
+  frequency?: string | null;
+  duration?: string | null;
+  quantity?: number | null;
+}
+
+export interface PrescriptionPatientRead {
+  id: string;
+  doctor_name: string | null;
+  issued_at: string;
+  status: PrescriptionStatus;
+  items: PrescriptionItem[];
+  pharmacy_note: string | null;
+  quote_total: number | null;
+}
+
+export interface PrescriptionStaffRead extends PrescriptionPatientRead {
+  patient_id: string;
+  patient_name: string;
+  doctor_id: string | null;
+}
+
+export type InvoiceStatus = "unpaid" | "partially_paid" | "paid" | "waived";
+export type PaymentMethod = "counter_cash" | "counter_card" | "upi_at_counter" | "insurance";
+
+export interface InvoiceItem {
+  description: string;
+  amount: number;
+}
+
+export interface PaymentRead {
+  id: string;
+  amount: number;
+  method: PaymentMethod;
+  reference: string | null;
+  recorded_at: string;
+}
+
+export interface InvoicePatientRead {
+  id: string;
+  visit_id: string | null;
+  appointment_id: string | null;
+  items: InvoiceItem[];
+  total: number;
+  insurance_covered: number;
+  patient_due: number;
+  status: InvoiceStatus;
+  due_date: string | null;
+  created_at: string;
+  payments: PaymentRead[];
+}
+
+export interface InvoiceStaffRead extends InvoicePatientRead {
+  patient_id: string;
+  patient_name: string;
+  note: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 11: admin console
+// ---------------------------------------------------------------------------
+
+export interface DayCount {
+  date: string;
+  count: number;
+}
+
+export interface NamedCount {
+  name: string;
+  count: number;
+}
+
+export interface AdminOverview {
+  counts: {
+    patients: number;
+    doctors: number;
+    active_doctors: number;
+    departments: number;
+    staff_users: number;
+    appointments_total: number;
+  };
+  appointments_today: number;
+  appointments_per_day: DayCount[];
+  appointments_by_department: NamedCount[];
+  registrations_by_status: Record<string, number>;
+  open_care_tasks_by_queue: Record<string, number>;
+  escalated_tasks: number;
+  unpaid_invoice_total: number;
+  lab_results_awaiting_release: number;
+}
+
+export interface DepartmentInput {
+  code: string;
+  name: string;
+  description?: string | null;
+  floor_location?: string | null;
+  is_active?: boolean;
+  symptom_keywords?: string[];
+  is_opd?: boolean;
+}
+
+export interface DepartmentAdminRead extends DepartmentRead {
+  is_opd: boolean;
+}
+
+export interface DoctorAdminRead extends DoctorRead {
+  department_name: string | null;
+}
+
+export interface DoctorCreateInput {
+  doctor_code: string;
+  user_id?: string | null;
+  department_id: string;
+  full_name: string;
+  specialisation: string;
+  is_active?: boolean;
+  qualifications?: string | null;
+  bio?: string | null;
+  years_experience?: number | null;
+  languages?: string[];
+  conditions_treated?: string[];
+  consultation_modes?: string[];
+  consultation_fee?: number | null;
+  room?: string | null;
+}
+
+export type DoctorUpdateInput = Partial<Omit<DoctorCreateInput, "doctor_code">>;
+
+export interface AvailabilityWindow {
+  day_of_week: number;
+  /** "HH:MM" or "HH:MM:SS" */
+  start_time: string;
+  end_time: string;
+  slot_duration_minutes: number;
+  is_available: boolean;
+}
+
+export interface AvailabilityRead extends AvailabilityWindow {
+  id: string;
+}
+
+export interface PatientAdminRead {
+  id: string;
+  patient_code: string;
+  first_name: string;
+  last_name: string;
+  email: string | null;
+  phone: string | null;
+  date_of_birth: string | null;
+  user_id: string | null;
+  created_at: string;
+}
+
+export interface AppointmentAdminRead {
+  id: string;
+  scheduled_at: string;
+  duration_minutes: number;
+  status: string;
+  reason_for_visit: string | null;
+  patient_id: string;
+  patient_name: string;
+  patient_code: string;
+  doctor_id: string;
+  doctor_name: string;
+  department_name: string;
+}
+
+export interface AdminUserRead {
+  id: string;
+  email: string;
+  full_name: string;
+  role: UserRole;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface StaffUserCreateInput {
+  email: string;
+  full_name: string;
+  role: UserRole;
+  doctor_id?: string | null;
+}
+
+export interface StaffUserCreated {
+  user: AdminUserRead;
+  temporary_password: string;
+}
+
+export interface AuditRead {
+  id: string;
+  actor_user_id: string | null;
+  actor_email: string | null;
+  action: string;
+  entity: string;
+  entity_id: string | null;
+  summary: string;
+  created_at: string;
+}
+
+export interface SystemInfo {
+  database_dialect: string;
+  schema_version: string | null;
+  table_row_counts: Record<string, number>;
+  knowledge_document_count: number;
+}
+
+export interface KnowledgeDocInfo {
+  filename: string;
+  title: string;
+  updated_at: string;
+  chars: number;
+}
+
+export interface KnowledgeTopicInfo {
+  topic: string;
+  title: string;
+  documents: KnowledgeDocInfo[];
+}
+
+export interface KnowledgeDocumentContent extends KnowledgeDocInfo {
+  topic: string;
+  markdown: string;
 }

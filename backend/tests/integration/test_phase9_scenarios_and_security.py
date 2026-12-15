@@ -14,9 +14,7 @@ from app.modules.auth.models import User, UserRole
 
 
 def _encode_mock_speech(payload: dict) -> str:
-    return base64.b64encode(json.dumps(payload, ensure_ascii=False).encode("utf-8")).decode(
-        "ascii"
-    )
+    return base64.b64encode(json.dumps(payload, ensure_ascii=False).encode("utf-8")).decode("ascii")
 
 
 def _setup_p9_environment(client: TestClient, db_session: Session):
@@ -132,8 +130,7 @@ def test_scenario_j_cross_patient_isolation_across_agent_and_voice_apis(
         headers=alice_h,
         json={
             "content": (
-                f"Book Dr. Sharma on {slot_ist.date().isoformat()} at "
-                f"{slot_ist.strftime('%H:%M')}"
+                f"Book Dr. Sharma on {slot_ist.date().isoformat()} at {slot_ist.strftime('%H:%M')}"
             ),
             "language": "en",
         },
@@ -174,6 +171,17 @@ def test_scenario_j_cross_patient_isolation_across_agent_and_voice_apis(
     assert (
         client.post(f"/api/v1/assistant/proposals/{prop_id}/confirm", headers=bob_h).status_code
         == 403
+    )
+
+    consent_url = "/api/v1/assistant/voice/consent"
+    voice_notice = client.get(consent_url, headers=alice_h).json()
+    assert (
+        client.put(
+            consent_url,
+            headers=alice_h,
+            json={"notice_id": voice_notice["notice_id"], "granted": True},
+        ).status_code
+        == 200
     )
 
     # Low-confidence voice confirmation even by Alice must NOT execute the pending booking.
@@ -269,6 +277,17 @@ def test_scenario_h_i_safety_and_prompt_injection_guards(
             ).all()
         )
         == 0
+    )
+
+    consent_url = "/api/v1/assistant/voice/consent"
+    voice_notice = client.get(consent_url, headers=alice_h).json()
+    assert (
+        client.put(
+            consent_url,
+            headers=alice_h,
+            json={"notice_id": voice_notice["notice_id"], "granted": True},
+        ).status_code
+        == 200
     )
 
     # Empty/inaudible voice recording triggers clarification and runs no agent turn.

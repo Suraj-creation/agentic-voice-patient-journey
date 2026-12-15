@@ -1,5 +1,7 @@
 # PostgreSQL Database Schema & Relationship Documentation
 
+This is the core domain schema reference. Subsequent migrations add assistant conversations, proposals, checkpoints, knowledge records, and voice consent. See the [current assessment](CURRENT_SYSTEM_ASSESSMENT.md) and [target schema and migration boundaries](VOICE_COORDINATION_ARCHITECTURE.md#data-model-and-retention).
+
 This document describes the 13 relational entities defined using **SQLAlchemy 2.0** and managed via **Alembic** migrations for the Patient Journey Management System.
 
 ## Design Principles

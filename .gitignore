@@ -38,3 +38,7 @@ pnpm-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local seed credentials
+backend/seed_credentials.local.txt
+*.local.txt

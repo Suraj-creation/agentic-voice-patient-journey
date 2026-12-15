@@ -1,4 +1,43 @@
 import type {
+  AdminOverview,
+  AdminUserRead,
+  AppointmentAdminRead,
+  AuditRead,
+  AvailabilityRead,
+  AvailabilityWindow,
+  CareQueue,
+  CareTaskCreate,
+  CareTaskPatientRead,
+  CareTaskStaffRead,
+  CareTaskStatus,
+  CareTaskUpdate,
+  DepartmentAdminRead,
+  DepartmentInput,
+  DoctorAdminRead,
+  DoctorCreateInput,
+  DoctorUpdateInput,
+  InvoiceItem,
+  InvoicePatientRead,
+  InvoiceStaffRead,
+  InvoiceStatus,
+  KnowledgeDocumentContent,
+  KnowledgeTopicInfo,
+  LabOrderPatientRead,
+  LabOrderStaffRead,
+  LabOrderStatus,
+  LabResultInput,
+  MessageVisibility,
+  PatientAdminRead,
+  PaymentMethod,
+  PrescriptionItem,
+  PrescriptionPatientRead,
+  PrescriptionStaffRead,
+  PrescriptionStatus,
+  StaffUserCreateInput,
+  StaffUserCreated,
+  SystemInfo,
+  UnreadMessage,
+  UserRole,
   AIChatTurnResponse,
   AIConversationRead,
   AIMessageRead,
@@ -33,9 +72,8 @@ import type {
   UserRead,
   VerificationStatus,
   VisitRead,
-  VoiceSynthesizeResponse,
-  VoiceTranscribeResponse,
-  VoiceTurnResponse,
+  RealtimeSessionRead,
+  VoiceConsentRead,
 } from "@/types/api";
 import type { HealthResponse } from "@/types/health";
 
@@ -100,7 +138,29 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
+export type DocumentKind = "lab" | "prescription" | "invoice";
+
+/** Fetch a PDF with the bearer header (never a token in the URL) and save it via a temporary link. */
+async function downloadDocument(kind: DocumentKind, id: string): Promise<void> {
+  const token = getStoredToken();
+  const headers = new Headers();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const res = await fetch(`${API_BASE}/documents/${kind}/${encodeURIComponent(id)}.pdf`, { headers });
+  if (!res.ok) throw new ApiError(res.status, `Could not download the document (${res.status})`);
+  const blob = await res.blob();
+  const match = /filename="?([^";]+)"?/.exec(res.headers.get("Content-Disposition") ?? "");
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = match?.[1] ?? `${kind}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export const api = {
+  documents: { download: downloadDocument },
   health: {
     check: () => request<HealthResponse>("/health"),
   },
@@ -411,6 +471,12 @@ export const api = {
       ),
   },
   assistant: {
+    voiceConsent: () => request<VoiceConsentRead>("/assistant/voice/consent"),
+    updateVoiceConsent: (noticeId: string, granted: boolean) =>
+      request<VoiceConsentRead>("/assistant/voice/consent", {
+        method: "PUT",
+        body: JSON.stringify({ notice_id: noticeId, granted }),
+      }),
     createOrResume: (payload: { journey_id?: string | null; language?: string | null }) =>
       request<AIConversationRead>("/assistant/conversations", {
         method: "POST",
@@ -418,7 +484,7 @@ export const api = {
       }),
     messages: (conversationId: string) =>
       request<AIMessageRead[]>(`/assistant/conversations/${conversationId}/messages`),
-    sendMessage: (conversationId: string, payload: { content: string; language?: string }) =>
+    sendMessage: (conversationId: string, payload: { content: string }) =>
       request<AIChatTurnResponse>(`/assistant/conversations/${conversationId}/messages`, {
         method: "POST",
         body: JSON.stringify(payload),
@@ -435,34 +501,250 @@ export const api = {
       request<AIActionProposalRead>(`/assistant/proposals/${proposalId}/reject`, {
         method: "POST",
       }),
-    transcribeVoice: (payload: {
-      audio_base64: string;
-      mime_type: string;
-      filename?: string;
-      language?: string;
-    }) =>
-      request<VoiceTranscribeResponse>("/assistant/voice/transcribe", {
+    realtimeSession: (conversationId: string) =>
+      request<RealtimeSessionRead>("/assistant/voice/realtime-session", {
+        method: "POST",
+        body: JSON.stringify({ conversation_id: conversationId }),
+      }),
+
+  },
+
+  care: {
+    createTask: (payload: CareTaskCreate) =>
+      request<CareTaskPatientRead | CareTaskStaffRead>("/care/tasks", {
         method: "POST",
         body: JSON.stringify(payload),
       }),
-    sendVoice: (
-      conversationId: string,
+    myTasks: () => request<CareTaskPatientRead[]>("/care/tasks/mine"),
+    unread: () => request<UnreadMessage[]>("/care/unread"),
+    /** Patients get patient-visible messages only; staff get the full thread. */
+    getPatientTask: (taskId: string) => request<CareTaskPatientRead>(`/care/tasks/${taskId}`),
+    getStaffTask: (taskId: string) => request<CareTaskStaffRead>(`/care/tasks/${taskId}`),
+    patientReply: (taskId: string, body: string) =>
+      request<CareTaskPatientRead>(`/care/tasks/${taskId}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ body }),
+      }),
+    staffReply: (taskId: string, body: string, visibility: MessageVisibility) =>
+      request<CareTaskStaffRead>(`/care/tasks/${taskId}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ body, visibility }),
+      }),
+    cancel: (taskId: string) =>
+      request<CareTaskPatientRead>(`/care/tasks/${taskId}/cancel`, { method: "POST" }),
+    markRead: (taskId: string) =>
+      request<{ marked: number }>(`/care/tasks/${taskId}/read`, { method: "POST" }),
+    update: (taskId: string, payload: CareTaskUpdate) =>
+      request<CareTaskStaffRead>(`/care/tasks/${taskId}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+    inbox: (params?: { queue?: CareQueue; status?: CareTaskStatus; limit?: number }) => {
+      const qs = new URLSearchParams();
+      if (params?.queue) qs.set("queue", params.queue);
+      if (params?.status) qs.set("status", params.status);
+      if (params?.limit) qs.set("limit", String(params.limit));
+      const q = qs.toString();
+      return request<CareTaskStaffRead[]>(`/care/inbox${q ? `?${q}` : ""}`);
+    },
+  },
+  lab: {
+    mine: () => request<LabOrderPatientRead[]>("/lab/orders/mine"),
+    list: (params?: { patientId?: string; status?: LabOrderStatus }) => {
+      const qs = new URLSearchParams();
+      if (params?.patientId) qs.set("patient_id", params.patientId);
+      if (params?.status) qs.set("status", params.status);
+      const q = qs.toString();
+      return request<LabOrderStaffRead[]>(`/lab/orders${q ? `?${q}` : ""}`);
+    },
+    create: (payload: {
+      patient_id: string;
+      test_name: string;
+      prep_instructions?: string | null;
+      scheduled_at?: string | null;
+      ordering_doctor_id?: string | null;
+      note?: string | null;
+    }) =>
+      request<LabOrderStaffRead>("/lab/orders", { method: "POST", body: JSON.stringify(payload) }),
+    update: (
+      orderId: string,
       payload: {
-        audio_base64: string;
-        mime_type: string;
-        filename?: string;
-        language?: string;
-        synthesize_audio?: boolean;
+        status?: LabOrderStatus;
+        scheduled_at?: string | null;
+        prep_instructions?: string | null;
+        note?: string | null;
       }
     ) =>
-      request<VoiceTurnResponse>(`/assistant/conversations/${conversationId}/voice`, {
+      request<LabOrderStaffRead>(`/lab/orders/${orderId}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+    addResults: (orderId: string, results: LabResultInput[]) =>
+      request<LabOrderStaffRead>(`/lab/orders/${orderId}/results`, {
+        method: "POST",
+        body: JSON.stringify({ results }),
+      }),
+    release: (orderId: string) =>
+      request<LabOrderStaffRead>(`/lab/orders/${orderId}/release`, { method: "POST" }),
+  },
+  pharmacy: {
+    mine: () => request<PrescriptionPatientRead[]>("/prescriptions/mine"),
+    requestRefill: (prescriptionId: string, message?: string) =>
+      request<CareTaskPatientRead>(`/prescriptions/${prescriptionId}/refill`, {
+        method: "POST",
+        body: JSON.stringify(message ? { message } : {}),
+      }),
+    list: (params?: { patientId?: string; status?: PrescriptionStatus }) => {
+      const qs = new URLSearchParams();
+      if (params?.patientId) qs.set("patient_id", params.patientId);
+      if (params?.status) qs.set("status", params.status);
+      const q = qs.toString();
+      return request<PrescriptionStaffRead[]>(`/prescriptions${q ? `?${q}` : ""}`);
+    },
+    create: (payload: { patient_id: string; items: PrescriptionItem[] }) =>
+      request<PrescriptionStaffRead>("/prescriptions", {
         method: "POST",
         body: JSON.stringify(payload),
       }),
-    synthesizeVoice: (payload: { text: string; language?: string; voice?: string }) =>
-      request<VoiceSynthesizeResponse>("/assistant/voice/synthesize", {
+    update: (
+      prescriptionId: string,
+      payload: { status?: PrescriptionStatus; pharmacy_note?: string | null; quote_total?: number | null }
+    ) =>
+      request<PrescriptionStaffRead>(`/prescriptions/${prescriptionId}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+  },
+  billing: {
+    mine: () => request<InvoicePatientRead[]>("/billing/invoices/mine"),
+    list: (params?: { patientId?: string; status?: InvoiceStatus }) => {
+      const qs = new URLSearchParams();
+      if (params?.patientId) qs.set("patient_id", params.patientId);
+      if (params?.status) qs.set("status", params.status);
+      const q = qs.toString();
+      return request<InvoiceStaffRead[]>(`/billing/invoices${q ? `?${q}` : ""}`);
+    },
+    create: (payload: {
+      patient_id: string;
+      items: InvoiceItem[];
+      insurance_covered?: number;
+      due_date?: string | null;
+      note?: string | null;
+    }) =>
+      request<InvoiceStaffRead>("/billing/invoices", {
         method: "POST",
         body: JSON.stringify(payload),
       }),
+    recordPayment: (
+      invoiceId: string,
+      payload: { amount: number; method: PaymentMethod; reference?: string | null }
+    ) =>
+      request<InvoiceStaffRead>(`/billing/invoices/${invoiceId}/payments`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    waive: (invoiceId: string) =>
+      request<InvoiceStaffRead>(`/billing/invoices/${invoiceId}/waive`, { method: "POST" }),
+  },
+  admin: {
+    overview: () => request<AdminOverview>("/admin/overview"),
+    departments: {
+      list: () => request<DepartmentAdminRead[]>("/admin/departments"),
+      create: (payload: DepartmentInput) =>
+        request<DepartmentAdminRead>("/admin/departments", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }),
+      update: (id: string, payload: Partial<Omit<DepartmentInput, "code">>) =>
+        request<DepartmentAdminRead>(`/admin/departments/${id}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        }),
+      remove: (id: string) => request<void>(`/admin/departments/${id}`, { method: "DELETE" }),
+    },
+    doctors: {
+      list: (params?: { q?: string; departmentId?: string; isActive?: boolean }) => {
+        const qs = new URLSearchParams();
+        if (params?.q) qs.set("q", params.q);
+        if (params?.departmentId) qs.set("department_id", params.departmentId);
+        if (params?.isActive !== undefined) qs.set("is_active", String(params.isActive));
+        const q = qs.toString();
+        return request<DoctorAdminRead[]>(`/admin/doctors${q ? `?${q}` : ""}`);
+      },
+      create: (payload: DoctorCreateInput) =>
+        request<DoctorAdminRead>("/admin/doctors", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }),
+      update: (id: string, payload: DoctorUpdateInput) =>
+        request<DoctorAdminRead>(`/admin/doctors/${id}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        }),
+      availability: (id: string) => request<AvailabilityRead[]>(`/admin/doctors/${id}/availability`),
+      /** Replaces the whole weekly list; the body is a bare JSON array. */
+      replaceAvailability: (id: string, windows: AvailabilityWindow[]) =>
+        request<AvailabilityRead[]>(`/admin/doctors/${id}/availability`, {
+          method: "PUT",
+          body: JSON.stringify(windows),
+        }),
+    },
+    patients: (q?: string, limit = 50) => {
+      const qs = new URLSearchParams({ limit: String(limit) });
+      if (q) qs.set("q", q);
+      return request<PatientAdminRead[]>(`/admin/patients?${qs.toString()}`);
+    },
+    appointments: (params?: { date?: string; status?: string; doctorId?: string }) => {
+      const qs = new URLSearchParams();
+      if (params?.date) qs.set("date", params.date);
+      if (params?.status) qs.set("status", params.status);
+      if (params?.doctorId) qs.set("doctor_id", params.doctorId);
+      const q = qs.toString();
+      return request<AppointmentAdminRead[]>(`/admin/appointments${q ? `?${q}` : ""}`);
+    },
+    users: {
+      list: (params?: { q?: string; role?: UserRole; includePatients?: boolean }) => {
+        const qs = new URLSearchParams();
+        if (params?.q) qs.set("q", params.q);
+        if (params?.role) qs.set("role", params.role);
+        if (params?.includePatients) qs.set("include_patients", "true");
+        const q = qs.toString();
+        return request<AdminUserRead[]>(`/admin/users${q ? `?${q}` : ""}`);
+      },
+      /** The response carries the temporary password once; it is never retrievable again. */
+      create: (payload: StaffUserCreateInput) =>
+        request<StaffUserCreated>("/admin/users", { method: "POST", body: JSON.stringify(payload) }),
+      update: (id: string, payload: { role?: UserRole; is_active?: boolean }) =>
+        request<AdminUserRead>(`/admin/users/${id}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        }),
+    },
+    audit: (params?: { limit?: number; entity?: string; action?: string }) => {
+      const qs = new URLSearchParams();
+      if (params?.limit) qs.set("limit", String(params.limit));
+      if (params?.entity) qs.set("entity", params.entity);
+      if (params?.action) qs.set("action", params.action);
+      const q = qs.toString();
+      return request<AuditRead[]>(`/admin/audit${q ? `?${q}` : ""}`);
+    },
+    system: () => request<SystemInfo>("/admin/system"),
+    knowledge: {
+      topics: () => request<KnowledgeTopicInfo[]>("/admin/knowledge/topics"),
+      get: (topic: string, filename: string) =>
+        request<KnowledgeDocumentContent>(
+          `/admin/knowledge/${encodeURIComponent(topic)}/${encodeURIComponent(filename)}`
+        ),
+      save: (topic: string, filename: string, markdown: string) =>
+        request<KnowledgeDocumentContent>(
+          `/admin/knowledge/${encodeURIComponent(topic)}/${encodeURIComponent(filename)}`,
+          { method: "PUT", body: JSON.stringify({ markdown }) }
+        ),
+      remove: (topic: string, filename: string) =>
+        request<void>(
+          `/admin/knowledge/${encodeURIComponent(topic)}/${encodeURIComponent(filename)}`,
+          { method: "DELETE" }
+        ),
+    },
   },
 };

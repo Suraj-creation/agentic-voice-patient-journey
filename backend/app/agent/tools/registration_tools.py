@@ -59,9 +59,7 @@ class VerifyRegistrationOutput(BaseModel):
 def _handle_get_registration_status(
     ctx: ToolExecutionContext, args: GetRegistrationStatusInput
 ) -> GetRegistrationStatusOutput:
-    regs = RegistrationService.list_for_actor(
-        ctx.db, actor=ctx.actor, patient_id=args.patient_id
-    )
+    regs = RegistrationService.list_for_actor(ctx.db, actor=ctx.actor, patient_id=args.patient_id)
     if not regs:
         return GetRegistrationStatusOutput(
             summary="No registration submission found yet.",

@@ -1,18 +1,20 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.agent import care_flows
 from app.agent.approval import ApprovalManager
 from app.agent.graph import compile_patient_agent_graph
-from app.agent.intent import AgentIntent
+from app.agent.intent import AgentIntent, legacy_assistant_intent
 from app.agent.memory import AgentMemoryStore, SQLAlchemyCheckpointSaver
 from app.agent.state import create_initial_agent_state
 from app.agent.tool_registry import ToolExecutionContext
 from app.agent.tools import get_default_tool_registry
 from app.core.config import get_settings
+from app.core.hospital_time import format_hospital
 from app.modules.ai_assistant.intent import AssistantIntent
 from app.modules.ai_assistant.models import (
     AIConversation,
@@ -22,7 +24,11 @@ from app.modules.ai_assistant.models import (
     ProposalStatus,
 )
 from app.modules.ai_assistant.providers.base import LLMMessage, LLMProvider
+from app.modules.appointments.models import Appointment
 from app.modules.auth.models import User
+from app.modules.care.service import CareService
+from app.modules.departments.models import Department
+from app.modules.doctors.models import Doctor
 from app.modules.rag.embeddings.base import EmbeddingProvider
 
 _CARRY_ENTITY_KEYS = (
@@ -40,6 +46,7 @@ class AgentTurnOutput(BaseModel):
     """Structured result of running one turn through the LangGraph Patient Journey Agent."""
 
     reply_text: str
+    stored_intent: str = AgentIntent.GENERAL_GUIDANCE.value
     assistant_intent: AssistantIntent
     agent_intent: AgentIntent
     extracted_entities: dict[str, Any] = Field(default_factory=dict)
@@ -49,6 +56,25 @@ class AgentTurnOutput(BaseModel):
     skip_translation: bool = False
     proposal_draft: dict[str, Any] | None = None
     approval_status: str = "none"
+    offered_slots: list[dict[str, Any]] = Field(default_factory=list)
+
+
+_ANNOUNCED_CAP = 50
+_LEGACY_STORED = frozenset(
+    i for i in AgentIntent if legacy_assistant_intent(i) != AssistantIntent.GENERAL_GUIDANCE
+) | {AgentIntent.GENERAL_GUIDANCE}
+
+
+def _relay_line(new: list[Any]) -> str:
+    """One short spoken line announcing unread care-team messages."""
+    last = new[-1]
+    who = last.author_name or last.author_role.replace("_", " ")
+    if len(new) == 1:
+        return f'You have a new message from {who} about "{last.task_subject}". Want me to read it?'
+    return (
+        f"You have {len(new)} new messages from your care team, the latest from {who}. "
+        "Want me to read them?"
+    )
 
 
 def _recover_prior_booking_entities(prior_messages: list[AIMessage]) -> dict[str, Any]:
@@ -88,6 +114,36 @@ def _recover_prior_booking_entities(prior_messages: list[AIMessage]) -> dict[str
                         recovered["_department_id"] = docs[0]["department_id"]
                         break
     return recovered
+
+
+def _proposal_display_fields(
+    db: Session, payload: dict[str, Any], draft: dict[str, Any]
+) -> dict[str, Any]:
+    """doctor_name, scheduled_at (UTC ISO) and department so the UI need not parse text."""
+    doctor_id = payload.get("doctor_id") or payload.get("new_doctor_id") or draft.get("doctor_id")
+    if not doctor_id and payload.get("appointment_id"):
+        appt = db.get(Appointment, UUID(str(payload["appointment_id"])))
+        doctor_id = appt.doctor_id if appt is not None else None
+    doctor = db.get(Doctor, UUID(str(doctor_id))) if doctor_id else None
+    department = db.get(Department, doctor.department_id) if doctor is not None else None
+    raw_when = payload.get("scheduled_at") or payload.get("new_scheduled_at")
+    when = None
+    if raw_when:
+        dt = datetime.fromisoformat(str(raw_when).replace("Z", "+00:00"))
+        when = (
+            (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc))
+            .astimezone(timezone.utc)
+            .isoformat()
+        )
+    return {
+        "doctor_name": doctor.full_name if doctor is not None else draft.get("doctor_name"),
+        "scheduled_at": when,
+        "department": department.name if department is not None else None,
+    }
+
+
+def _hospital_text(iso: str) -> str:
+    return format_hospital(datetime.fromisoformat(str(iso).replace("Z", "+00:00")))
 
 
 def _clean_persisted_entities(entities: dict[str, Any], language: str) -> dict[str, Any]:
@@ -145,9 +201,7 @@ class PatientJourneyAgent:
             normalized_english_input=normalized_english_input.strip(),
             max_steps=settings.AGENT_MAX_STEPS,
         )
-        saved_exec_state = AgentMemoryStore.get_for_actor(
-            db, conversation_id=conv.id, actor=actor
-        )
+        saved_exec_state = AgentMemoryStore.get_for_actor(db, conversation_id=conv.id, actor=actor)
         resumed_entities = (
             {}
             if pending_action_dict is not None
@@ -156,6 +210,20 @@ class PatientJourneyAgent:
                 or _recover_prior_booking_entities(prior_messages)
             )
         )
+        if (
+            saved_exec_state is not None
+            and saved_exec_state.approval_status == "executed"
+            and saved_exec_state.last_successful_operation == "confirm_appointment_booking"
+        ):
+            resumed_entities = {**resumed_entities, "_last_booking_executed": True}
+        carried = AgentMemoryStore.extract_carried_entities(saved_exec_state)
+        resumed_entities = {**carried, **resumed_entities}
+        announced: list[str] = list(carried.get("_announced_msgs") or [])
+        try:
+            unread = CareService.unread_for_patient(db, actor=actor)
+        except Exception:  # relay is best effort; never block the turn
+            unread = []
+        new_unread = [m for m in unread if str(m.message_id) not in announced]
         initial_state["extracted_entities"] = resumed_entities
         if pending_action_dict is not None and active_pending is not None:
             initial_state["pending_action"] = pending_action_dict
@@ -198,6 +266,24 @@ class PatientJourneyAgent:
 
         final_entities = dict(final_state.get("extracted_entities") or {})
         final_approval = str(final_state.get("approval_status") or "none")
+        reply_text = str(final_state.get("final_response") or "")
+        agent_intent_now = AgentIntent(
+            final_state.get("current_intent") or AgentIntent.GENERAL_GUIDANCE.value
+        )
+        if agent_intent_now == AgentIntent.READ_CARE_MESSAGES:
+            announced = [*announced, *(str(m.message_id) for m in new_unread)]
+        elif (
+            new_unread
+            and not final_state.get("safety_flagged")
+            and final_approval not in {"awaiting_confirmation", "confirmed"}
+            and active_pending is None
+            and not final_entities.get("_flow")
+            and reply_text
+        ):
+            reply_text = f"{_relay_line(new_unread)} {reply_text}"
+            announced = [*announced, *(str(m.message_id) for m in new_unread)]
+            final_entities["_flow"] = care_flows.new_flow("read_offer", "offer", {})
+        final_entities["_announced_msgs"] = announced[-_ANNOUNCED_CAP:]
         tool_results: list[dict[str, Any]] = list(final_state.get("tool_results") or [])
 
         # Reconcile prior DB pending proposal status from LangGraph outcome.
@@ -251,17 +337,24 @@ class PatientJourneyAgent:
             validated_payload = ApprovalManager.validate_payload_for_action(
                 action_enum, raw_payload
             )
+            if action_enum in {
+                ProposalActionType.BOOK_APPOINTMENT,
+                ProposalActionType.RESCHEDULE_APPOINTMENT,
+            }:
+                # Display fields for the confirmation card (ignored by the executing tool).
+                validated_payload.update(_proposal_display_fields(db, validated_payload, draft))
             doc_label = draft.get("doctor_name") or "Doctor"
             if action_enum == ProposalActionType.CANCEL_APPOINTMENT:
                 summary_text = f"Cancel appointment {validated_payload['appointment_id']}"
             elif action_enum == ProposalActionType.RESCHEDULE_APPOINTMENT:
                 summary_text = (
                     f"Reschedule appointment with {doc_label} to "
-                    f"{validated_payload['new_scheduled_at']}"
+                    f"{_hospital_text(validated_payload['new_scheduled_at'])}"
                 )
             elif action_enum == ProposalActionType.BOOK_APPOINTMENT:
                 summary_text = (
-                    f"Book appointment with {doc_label} at {validated_payload['scheduled_at']}"
+                    f"Book appointment with {doc_label} at "
+                    f"{_hospital_text(validated_payload['scheduled_at'])}"
                 )
             elif action_enum == ProposalActionType.SUBMIT_REGISTRATION:
                 summary_text = "Submit patient registration for staff verification"
@@ -280,9 +373,13 @@ class PatientJourneyAgent:
         assistant_intent = AssistantIntent(
             final_entities.get("_assistant_intent") or AssistantIntent.GENERAL_GUIDANCE.value
         )
-        agent_intent = AgentIntent(
-            final_state.get("current_intent") or AgentIntent.GENERAL_GUIDANCE.value
+        agent_intent = agent_intent_now
+        # Legacy intents keep their stored value; new care intents are stored as themselves.
+        stored_intent = (
+            assistant_intent.value if agent_intent in _LEGACY_STORED else agent_intent.value
         )
+        if final_state.get("safety_flagged") and agent_intent == AgentIntent.SYMPTOM_TRIAGE:
+            stored_intent = AssistantIntent.MEDICAL_CONCERN.value  # emergency routing
         skip_translation = bool(final_entities.get("_skip_translation", False))
 
         remaining_proposal_id: UUID | None = None
@@ -294,14 +391,18 @@ class PatientJourneyAgent:
         ):
             remaining_proposal_id = active_pending.id
 
+        # A booking may have just created the patient's journey; bind it to this conversation
+        # so history, journey stage and later turns all resolve the same journey.
+        resolved_journey = final_state.get("journey_id") or initial_state.get("journey_id")
+        if resolved_journey and conv.journey_id is None:
+            conv.journey_id = UUID(str(resolved_journey))
+
         AgentMemoryStore.save_state(
             db,
             conversation_id=conv.id,
             user_id=actor.id,
             patient_id=patient_id,
-            journey_id=UUID(initial_state["journey_id"])
-            if initial_state.get("journey_id")
-            else None,
+            journey_id=UUID(str(resolved_journey)) if resolved_journey else None,
             current_journey_stage=final_state.get("current_journey_stage"),
             current_intent=agent_intent.value,
             current_task=final_state.get("current_task"),
@@ -318,7 +419,8 @@ class PatientJourneyAgent:
         )
 
         return AgentTurnOutput(
-            reply_text=str(final_state.get("final_response") or ""),
+            reply_text=reply_text,
+            stored_intent=stored_intent,
             assistant_intent=assistant_intent,
             agent_intent=agent_intent,
             extracted_entities=_clean_persisted_entities(final_entities, target_language),
@@ -328,4 +430,9 @@ class PatientJourneyAgent:
             skip_translation=skip_translation,
             proposal_draft=proposal_draft,
             approval_status=final_approval,
+            offered_slots=(
+                list(final_entities.get("_offered_now") or [])
+                if final_entities.get("_offered_slots") and final_approval != "executed"
+                else []
+            ),
         )

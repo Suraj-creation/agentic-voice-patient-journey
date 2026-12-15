@@ -5,9 +5,12 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from app.agent.memory import AgentMemoryStore
+from app.core.config import get_settings
 from app.core.dependencies import get_current_user
+from app.core.exceptions import ConflictError, ValidationDomainError
 from app.core.rate_limit import require_ai_rate_limit
 from app.db.session import get_db
+from app.modules.ai_assistant.models import ConversationStatus
 from app.modules.ai_assistant.orchestrator import AssistantOrchestrator
 from app.modules.ai_assistant.providers.factory import get_llm_provider
 from app.modules.ai_assistant.schemas import (
@@ -18,6 +21,10 @@ from app.modules.ai_assistant.schemas import (
     ChatTurnResponse,
     ConversationCreateRequest,
     ConversationRead,
+    RealtimeSessionRequest,
+    RealtimeSessionResponse,
+    VoiceConsentRead,
+    VoiceConsentUpdate,
     VoiceSynthesizeRequest,
     VoiceSynthesizeResponse,
     VoiceTranscribeRequest,
@@ -25,9 +32,29 @@ from app.modules.ai_assistant.schemas import (
     VoiceTurnRequest,
     VoiceTurnResponse,
 )
+from app.modules.ai_assistant.voice.consent import (
+    get_voice_consent,
+    require_voice_consent,
+    set_voice_consent,
+)
+from app.modules.ai_assistant.voice.realtime import (
+    mint_realtime_client_secret,
+    realtime_base_url,
+)
 from app.modules.auth.models import User
+from app.modules.care.service import CareService
 
 router = APIRouter(prefix="/assistant", tags=["AI Assistant"])
+
+
+def _conversation_read(db: Session, conv: object, user: User) -> ConversationRead:
+    """ConversationRead plus the patient's current unread care-team message count."""
+    read = ConversationRead.model_validate(conv)
+    try:
+        read.unread_care_messages = len(CareService.unread_for_patient(db, actor=user))
+    except Exception:  # the badge is best effort
+        read.unread_care_messages = 0
+    return read
 
 
 @router.post(
@@ -44,7 +71,7 @@ def create_or_resume_conversation(
     conv = AssistantOrchestrator.create_or_resume_conversation(
         db, actor=current_user, journey_id=payload.journey_id, language=payload.language
     )
-    return ConversationRead.model_validate(conv)
+    return _conversation_read(db, conv, current_user)
 
 
 @router.get(
@@ -57,7 +84,7 @@ def list_conversations(
     db: Annotated[Session, Depends(get_db)],
 ) -> list[ConversationRead]:
     items = AssistantOrchestrator.list_conversations(db, actor=current_user)
-    return [ConversationRead.model_validate(c) for c in items]
+    return [_conversation_read(db, c, current_user) for c in items]
 
 
 @router.get(
@@ -98,7 +125,7 @@ def send_message(
         preferred_language=payload.language,
     )
     return ChatTurnResponse(
-        conversation=ConversationRead.model_validate(conv),
+        conversation=_conversation_read(db, conv, current_user),
         user_message=ChatMessageRead.model_validate(user_msg),
         assistant_message=ChatMessageRead.model_validate(assistant_msg),
         activity_status=list(getattr(assistant_msg, "_activity_status", [])),
@@ -118,7 +145,7 @@ def interrupt_conversation(
     conv = AssistantOrchestrator.interrupt_conversation(
         db, conversation_id=conversation_id, actor=current_user
     )
-    return ConversationRead.model_validate(conv)
+    return _conversation_read(db, conv, current_user)
 
 
 @router.post(
@@ -173,6 +200,51 @@ def get_conversation_agent_state(
     return AgentStateSummaryRead.model_validate(state_row)
 
 
+@router.get("/voice/consent", response_model=VoiceConsentRead)
+def read_voice_consent(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> VoiceConsentRead:
+    return get_voice_consent(db, current_user)
+
+
+@router.put("/voice/consent", response_model=VoiceConsentRead)
+def update_voice_consent(
+    payload: VoiceConsentUpdate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> VoiceConsentRead:
+    return set_voice_consent(db, current_user, notice_id=payload.notice_id, granted=payload.granted)
+
+
+@router.post(
+    "/voice/realtime-session",
+    response_model=RealtimeSessionResponse,
+    summary="Mint a short-lived Azure realtime voice secret for the patient's own conversation",
+)
+def create_realtime_voice_session(
+    payload: RealtimeSessionRequest,
+    current_user: Annotated[User, Depends(require_ai_rate_limit)],
+    db: Annotated[Session, Depends(get_db)],
+) -> RealtimeSessionResponse:
+    settings = get_settings()
+    require_voice_consent(db, current_user)
+    conv = AssistantOrchestrator.get_conversation_for_actor(
+        db, conversation_id=payload.conversation_id, actor=current_user
+    )
+    if conv.status == ConversationStatus.CLOSED:
+        raise ValidationDomainError("This conversation is closed; start a new conversation.")
+    if settings.VOICE_PROVIDER != "azure_realtime":
+        raise ConflictError("Realtime voice is not enabled on this server.")
+    minted = mint_realtime_client_secret(settings)
+    return RealtimeSessionResponse(
+        client_secret=minted["value"],
+        expires_at=int(minted["expires_at"]),
+        webrtc_url=f"{realtime_base_url(settings)}/calls",
+        model=settings.AZURE_OPENAI_REALTIME_DEPLOYMENT,
+    )
+
+
 @router.post(
     "/voice/transcribe",
     response_model=VoiceTranscribeResponse,
@@ -181,7 +253,9 @@ def get_conversation_agent_state(
 def transcribe_voice_input(
     payload: VoiceTranscribeRequest,
     current_user: Annotated[User, Depends(require_ai_rate_limit)],
+    db: Annotated[Session, Depends(get_db)],
 ) -> VoiceTranscribeResponse:
+    require_voice_consent(db, current_user)
     res = AssistantOrchestrator.transcribe_audio(
         actor=current_user,
         audio_base64=payload.audio_base64,
@@ -206,7 +280,9 @@ def transcribe_voice_input(
 def synthesize_voice_output(
     payload: VoiceSynthesizeRequest,
     current_user: Annotated[User, Depends(require_ai_rate_limit)],
+    db: Annotated[Session, Depends(get_db)],
 ) -> VoiceSynthesizeResponse:
+    require_voice_consent(db, current_user)
     res = AssistantOrchestrator.synthesize_speech(
         actor=current_user,
         text=payload.text,
@@ -279,7 +355,7 @@ def send_voice_message(
         voice_clarification_required=needs_clarif,
         clarification_message=clarif_msg,
         turn=ChatTurnResponse(
-            conversation=ConversationRead.model_validate(conv),
+            conversation=_conversation_read(db, conv, current_user),
             user_message=ChatMessageRead.model_validate(user_msg),
             assistant_message=ChatMessageRead.model_validate(assistant_msg),
             activity_status=list(getattr(assistant_msg, "_activity_status", [])),

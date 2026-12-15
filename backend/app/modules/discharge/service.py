@@ -156,9 +156,7 @@ class DischargeService:
         return list(db.scalars(select(Discharge).order_by(Discharge.created_at.desc())).all())
 
     @staticmethod
-    def get_by_visit_for_actor(
-        db: Session, *, visit_id: UUID, actor: User
-    ) -> Discharge:
+    def get_by_visit_for_actor(db: Session, *, visit_id: UUID, actor: User) -> Discharge:
         visit = VisitService.get_for_actor(db, visit_id=visit_id, actor=actor)
         discharge = db.scalar(select(Discharge).where(Discharge.visit_id == visit.id))
         if discharge is None:
@@ -174,9 +172,7 @@ class DischargeService:
         requested_language: str = "en",
     ) -> LocalizedDischargeRead:
         """Return discharge instructions strictly without auto-translating unapproved text."""
-        discharge = DischargeService.get_by_visit_for_actor(
-            db, visit_id=visit_id, actor=actor
-        )
+        discharge = DischargeService.get_by_visit_for_actor(db, visit_id=visit_id, actor=actor)
         req_lang = requested_language.lower().strip() or "en"
         src_lang = (discharge.source_language or "en").lower()
         is_clinically_approved = discharge.approval_status == DischargeApprovalStatus.APPROVED

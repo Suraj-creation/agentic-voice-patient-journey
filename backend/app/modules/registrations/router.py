@@ -38,9 +38,7 @@ def list_registrations(
     db: Annotated[Session, Depends(get_db)],
     patient_id: Annotated[UUID | None, Query()] = None,
 ) -> list[RegistrationRead]:
-    items = RegistrationService.list_for_actor(
-        db, actor=current_user, patient_id=patient_id
-    )
+    items = RegistrationService.list_for_actor(db, actor=current_user, patient_id=patient_id)
     return [RegistrationRead.model_validate(r) for r in items]
 
 
@@ -54,9 +52,7 @@ def get_registration(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> RegistrationRead:
-    reg = RegistrationService.get_for_actor(
-        db, registration_id=registration_id, actor=current_user
-    )
+    reg = RegistrationService.get_for_actor(db, registration_id=registration_id, actor=current_user)
     return RegistrationRead.model_validate(reg)
 
 
@@ -68,9 +64,7 @@ def get_registration(
 def verify_registration(
     registration_id: UUID,
     payload: RegistrationVerifyRequest,
-    staff_user: Annotated[
-        User, Depends(require_roles(UserRole.RECEPTIONIST, UserRole.ADMIN))
-    ],
+    staff_user: Annotated[User, Depends(require_roles(UserRole.RECEPTIONIST, UserRole.ADMIN))],
     db: Annotated[Session, Depends(get_db)],
 ) -> RegistrationRead:
     reg = RegistrationService.verify_registration(

@@ -33,6 +33,13 @@ class LLMStructuredAnalysis(BaseModel):
     entities: ExtractedEntities = Field(default_factory=ExtractedEntities)
 
 
+class TurnClassification(BaseModel):
+    """Intent chosen directly from the AgentIntent list, plus entities for the turn."""
+
+    intent: str
+    entities: dict[str, Any] = Field(default_factory=dict)
+
+
 class LLMProvider(ABC):
     """Provider abstraction decoupling AI orchestration from concrete LLM vendors."""
 
@@ -60,6 +67,33 @@ class LLMProvider(ABC):
         draft_reply: str,
     ) -> str:
         """Produce a grounded multilingual response using verified tool outputs."""
+
+    def classify_turn(
+        self,
+        *,
+        system_prompt: str,
+        history: list[LLMMessage],
+        user_message: str,
+        context_summary: dict[str, Any],
+        active_flow: str | None = None,
+    ) -> TurnClassification | None:
+        """Pick an AgentIntent value from the enumerated list. None means: use the rules."""
+        del system_prompt, history, user_message, context_summary, active_flow
+        return None
+
+    def answer_question(
+        self,
+        *,
+        system_prompt: str,
+        history: list[LLMMessage],
+        question: str,
+        knowledge_text: str,
+        language: str,
+        context_summary: dict[str, Any],
+    ) -> str | None:
+        """Short spoken answer grounded in knowledge_text. None means: use the fallback."""
+        del system_prompt, history, question, knowledge_text, language, context_summary
+        return None
 
     def plan_next_step(
         self,

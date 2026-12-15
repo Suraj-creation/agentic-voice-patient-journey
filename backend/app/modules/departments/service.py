@@ -12,7 +12,9 @@ class DepartmentService:
     """Domain service for hospital departments."""
 
     @staticmethod
-    def create_department(db: Session, *, payload: DepartmentCreate) -> Department:
+    def create_department(
+        db: Session, *, payload: DepartmentCreate, commit: bool = True
+    ) -> Department:
         code = payload.code.strip().upper()
         name = payload.name.strip()
         if db.scalar(select(Department).where(Department.code == code)) is not None:
@@ -26,10 +28,15 @@ class DepartmentService:
             description=payload.description,
             floor_location=payload.floor_location,
             is_active=payload.is_active,
+            symptom_keywords=payload.symptom_keywords,
+            is_opd=payload.is_opd,
         )
         db.add(dept)
-        db.commit()
-        db.refresh(dept)
+        if commit:
+            db.commit()
+            db.refresh(dept)
+        else:
+            db.flush()
         return dept
 
     @staticmethod

@@ -1,248 +1,184 @@
 import {
-  Activity,
   ArrowRight,
   Bell,
-  Calendar,
-  CheckCircle2,
+  CalendarCheck,
   ClipboardCheck,
-  Database,
   FileText,
-  MessageSquare,
-  RefreshCw,
+  Languages,
+  MessageCircle,
   ShieldCheck,
   Stethoscope,
+  Ticket,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { ApiError, api } from "@/api/client";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { api } from "@/api/client";
+import { BrandMark } from "@/components/common/BrandMark";
+import { ButtonLink } from "@/components/ui/button";
 import { useAuth } from "@/context/AuthContext";
-import type { HealthResponse } from "@/types/health";
+import type { DepartmentRead } from "@/types/api";
 
-const JOURNEY_STAGES = [
-  {
-    step: "1",
-    title: "Initial Enquiry",
-    description: "Multilingual assistant guidance on departments, preparation, and FAQs.",
-    icon: MessageSquare,
-  },
-  {
-    step: "2",
-    title: "Appointment Booking",
-    description: "Real-time slot discovery, concurrency-safe booking, and rescheduling.",
-    icon: Calendar,
-  },
-  {
-    step: "3",
-    title: "Patient Registration",
-    description: "Digital pre-registration intake, consent capture, and staff verification.",
-    icon: ClipboardCheck,
-  },
-  {
-    step: "4",
-    title: "Hospital Visit & Queue",
-    description: "Arrival check-in, sequential queue tickets, and live wait-position updates.",
-    icon: Stethoscope,
-  },
-  {
-    step: "5",
-    title: "Discharge",
-    description: "Clinician-approved discharge instructions and visit summary.",
-    icon: FileText,
-  },
-  {
-    step: "6",
-    title: "Follow-Up & Reminders",
-    description: "Scheduled follow-up visits and persistent reminder notifications.",
-    icon: Bell,
-  },
+const STEPS = [
+  { title: "Ask a question", text: "Type or speak to the Care Assistant about departments, preparation and timings.", icon: MessageCircle },
+  { title: "Book your visit", text: "See open times for your doctor and confirm in a few taps.", icon: CalendarCheck },
+  { title: "Register ahead", text: "Share your details before you arrive so the front desk can verify them.", icon: ClipboardCheck },
+  { title: "Check in and wait well", text: "Check in on arrival and watch your place in the queue move.", icon: Ticket },
+  { title: "Go home with clear instructions", text: "Doctor-approved discharge instructions, in your language where available.", icon: FileText },
+  { title: "Stay on track", text: "Follow-up dates and reminders in one place.", icon: Bell },
 ];
 
 export function LandingPage() {
   const { user, isStaff } = useAuth();
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [fetchError, setFetchError] = useState<string | null>(null);
-
-  const checkHealth = useCallback(async () => {
-    setChecking(true);
-    setFetchError(null);
-    try {
-      const data = await api.health.check();
-      setHealth(data);
-    } catch (err) {
-      setHealth(null);
-      if (err instanceof ApiError && err.status === 503) {
-        setFetchError(
-          "Backend API is running, but the configured database is currently disconnected."
-        );
-      } else {
-        setFetchError("Backend API unreachable at /api/v1/health");
-      }
-    } finally {
-      setChecking(false);
-    }
-  }, []);
+  const [departments, setDepartments] = useState<DepartmentRead[]>([]);
 
   useEffect(() => {
-    checkHealth();
-  }, [checkHealth]);
+    let cancelled = false;
+    api.departments
+      .list()
+      .then((list) => {
+        if (!cancelled) setDepartments(list.filter((d) => d.is_active));
+      })
+      .catch(() => {
+        // The departments strip is optional: hide it when the list is unavailable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  const isHealthy = health?.status === "ok" && health?.database === "connected";
+  const portalPath = isStaff ? "/staff" : "/patient";
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4">
-          <div className="flex items-center gap-2.5">
-            <Activity className="h-6 w-6 text-primary" />
-            <span className="text-base font-bold tracking-tight">
-              Patient Journey Assistant
-            </span>
-            <Badge variant="secondary" className="hidden sm:inline-flex">
-              Synthetic Data Only
-            </Badge>
-          </div>
-          <div className="flex items-center gap-2">
+    <div className="min-h-screen bg-canvas text-ink">
+      <header className="sticky top-0 z-20 border-b border-line bg-surface/90 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <Link to="/" className="flex min-w-0 items-center gap-2.5" aria-label="Purposive Multispeciality Hospital home">
+            <BrandMark />
+            <span className="truncate text-[15px] font-semibold tracking-tight">Purposive Multispeciality Hospital</span>
+          </Link>
+          <nav aria-label="Account" className="flex shrink-0 items-center gap-2">
             {user ? (
-              <Link to={isStaff ? "/staff" : "/patient"}>
-                <Button size="sm" className="gap-1.5">
-                  Open {isStaff ? "Staff Console" : "Patient Portal"}
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Button>
-              </Link>
+              <ButtonLink to={portalPath} size="sm">
+                Open {isStaff ? "staff console" : "my portal"} <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </ButtonLink>
             ) : (
               <>
-                <Link to="/login">
-                  <Button size="sm" variant="outline">
-                    Patient Portal
-                  </Button>
-                </Link>
-                <Link to="/staff/login">
-                  <Button size="sm">Staff Portal</Button>
-                </Link>
+                <ButtonLink to="/staff/login" variant="ghost" size="sm" className="hidden sm:inline-flex">
+                  Staff sign in
+                </ButtonLink>
+                <ButtonLink to="/login" size="sm">
+                  Patient sign in
+                </ButtonLink>
               </>
             )}
-          </div>
+          </nav>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-10 px-4 py-10">
-        <section className="grid gap-6 lg:grid-cols-12 lg:items-center">
-          <div className="space-y-4 lg:col-span-7">
-            <Badge>Healthcare Workflow Platform</Badge>
-            <h1 className="text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">
-              Guided Multilingual Care Across Every Stage of the Hospital Visit
-            </h1>
-            <p className="text-sm leading-relaxed text-slate-600 sm:text-base">
-              Manage appointments, pre-registration, live outpatient queues, clinician-approved
-              discharge instructions, and follow-up reminders through a unified modular platform
-              backed by PostgreSQL 17 and FastAPI.
-            </p>
-            <div className="flex flex-wrap gap-3 pt-1">
-              <Link to={user && !isStaff ? "/patient" : "/login"}>
-                <Button className="gap-2">
-                  Enter Patient Portal <ArrowRight className="h-4 w-4" />
-                </Button>
-              </Link>
-              <Link to={user && isStaff ? "/staff" : "/staff/login"}>
-                <Button variant="outline" className="gap-2">
-                  Hospital Staff Dashboard
-                </Button>
-              </Link>
-              <Button variant="ghost" onClick={checkHealth} disabled={checking} className="gap-2">
-                <RefreshCw className={`h-4 w-4 ${checking ? "animate-spin" : ""}`} />
-                Check API Health
-              </Button>
-            </div>
-          </div>
-
-          <Card className="lg:col-span-5">
-            <CardHeader className="pb-3">
-              <CardTitle className="flex items-center justify-between text-base">
-                <span className="flex items-center gap-2">
-                  <Database className="h-4 w-4 text-primary" />
-                  Live System Status
-                </span>
-                <Badge variant={isHealthy ? "success" : "warning"}>
-                  {isHealthy ? "Healthy" : health ? "Degraded" : "Offline"}
-                </Badge>
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3 text-xs">
-              {fetchError ? (
-                <div className="rounded-md bg-amber-50 p-3 text-amber-900">{fetchError}</div>
-              ) : health ? (
-                <div className="space-y-2 rounded-md border bg-slate-50 p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">API Service</span>
-                    <span className="flex items-center gap-1 font-medium text-emerald-700">
-                      <CheckCircle2 className="h-3.5 w-3.5" /> {health.status}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">PostgreSQL Database</span>
-                    <span className="font-medium">
-                      {health.database} ({health.dialect || "unknown"})
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Environment</span>
-                    <span className="font-medium">{health.environment}</span>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-muted-foreground">Checking /api/v1/health...</p>
-              )}
-
-              <div className="flex items-start gap-2 rounded-md border p-3 text-slate-600">
-                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                <span>
-                  Role-based access control protects patient and clinical records across every
-                  FastAPI endpoint.
-                </span>
+      <main>
+        <section className="bg-brand-50">
+          <div className="mx-auto grid max-w-6xl gap-10 px-4 py-14 sm:px-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-center lg:py-20">
+            <div className="space-y-6">
+              <p className="inline-flex items-center gap-2 rounded-full bg-warm-100 px-3 py-1 text-sm font-semibold text-warm-700">
+                <Languages className="h-4 w-4" aria-hidden="true" /> Support in your own language
+              </p>
+              <h1 className="text-4xl font-bold leading-[1.1] tracking-tight text-ink sm:text-5xl">
+                Your care, clear at every step of your hospital visit.
+              </h1>
+              <p className="max-w-xl text-lg leading-relaxed text-ink-2">
+                Book appointments, register before you arrive, follow your place in the queue and keep
+                your discharge instructions and follow-ups together, all with Purposive Multispeciality Hospital.
+              </p>
+              <div className="flex flex-wrap gap-3">
+                <ButtonLink to={user && !isStaff ? "/patient" : "/login"} size="lg">
+                  {user && !isStaff ? "Open my portal" : "Sign in or register"} <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </ButtonLink>
+                <ButtonLink to={user && isStaff ? "/staff" : "/staff/login"} variant="outline" size="lg">
+                  Hospital staff
+                </ButtonLink>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+
+            <ol aria-label="How a visit works" className="space-y-0 rounded-2xl border border-line bg-surface p-6">
+              {STEPS.slice(0, 5).map((s, i, arr) => (
+                <li key={s.title} className="relative flex gap-4 pb-6 last:pb-0">
+                  {i < arr.length - 1 && (
+                    <span className="absolute left-[19px] top-10 h-[calc(100%-2.5rem)] w-px bg-brand-200" aria-hidden="true" />
+                  )}
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-700 text-white">
+                    <s.icon className="h-[18px] w-[18px]" aria-hidden="true" />
+                  </span>
+                  <div className="pt-0.5">
+                    <div className="font-semibold text-ink">{s.title}</div>
+                    <div className="text-sm text-ink-3">{s.text}</div>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
         </section>
 
-        <section className="space-y-4">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900">
-              6-Stage Patient Hospital Journey
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              End-to-end digital coordination for patients and hospital operations staff.
-            </p>
+        <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
+          <h2 className="text-title text-ink">What you can do online</h2>
+          <p className="mt-1 max-w-2xl text-body text-ink-3">
+            Everything for your visit sits in one place, from the first question to the follow-up.
+          </p>
+          <div className="mt-8 grid gap-x-8 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
+            {STEPS.map((s) => (
+              <div key={s.title} className="flex gap-3">
+                <s.icon className="mt-1 h-5 w-5 shrink-0 text-brand-700" aria-hidden="true" />
+                <div>
+                  <h3 className="font-semibold text-ink">{s.title}</h3>
+                  <p className="mt-1 text-sm leading-relaxed text-ink-3">{s.text}</p>
+                </div>
+              </div>
+            ))}
           </div>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {JOURNEY_STAGES.map((stage) => {
-              const Icon = stage.icon;
-              return (
-                <Card key={stage.step}>
-                  <CardHeader className="pb-2">
-                    <CardTitle className="flex items-center gap-2 text-sm">
-                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
-                        {stage.step}
-                      </span>
-                      <Icon className="h-4 w-4 text-primary" />
-                      {stage.title}
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                      {stage.description}
-                    </p>
-                  </CardContent>
-                </Card>
-              );
-            })}
+        </section>
+
+        {departments.length > 0 && (
+          <section className="border-y border-line bg-surface">
+            <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
+              <h2 className="text-title text-ink">Our departments</h2>
+              <ul className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {departments.map((d) => (
+                  <li key={d.id} className="flex items-start gap-3 rounded-xl border border-line bg-canvas p-4">
+                    <Stethoscope className="mt-0.5 h-5 w-5 shrink-0 text-brand-700" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-ink">{d.name}</div>
+                      {d.description && <p className="mt-0.5 text-sm text-ink-3">{d.description}</p>}
+                      {d.floor_location && <p className="mt-1 text-caption font-medium text-brand-800">{d.floor_location}</p>}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
+        )}
+
+        <section className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-6 rounded-2xl bg-brand-800 p-8 text-white sm:p-10">
+            <div className="max-w-xl space-y-2">
+              <h2 className="text-2xl font-semibold tracking-tight text-white">Ready for your next visit?</h2>
+              <p className="flex items-start gap-2 text-brand-50">
+                <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+                Your records are visible only to you and the care team looking after you.
+              </p>
+            </div>
+            <ButtonLink to={user && !isStaff ? "/patient" : "/login"} size="lg" variant="warm">
+              {user && !isStaff ? "Open my portal" : "Get started"} <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </ButtonLink>
           </div>
         </section>
       </main>
+
+      <footer className="border-t border-line bg-surface">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-6 text-sm text-ink-3 sm:px-6">
+          <span>Purposive Multispeciality Hospital</span>
+          <span>Online care is not for emergencies. In an emergency, go to the nearest emergency department.</span>
+        </div>
+      </footer>
     </div>
   );
 }

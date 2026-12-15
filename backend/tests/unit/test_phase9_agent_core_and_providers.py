@@ -70,9 +70,7 @@ def test_azure_openai_structured_tool_calling_and_timeout_error() -> None:
     )
     fake_completion = SimpleNamespace(
         choices=[
-            SimpleNamespace(
-                message=SimpleNamespace(tool_calls=[fake_tool_call], content=None)
-            )
+            SimpleNamespace(message=SimpleNamespace(tool_calls=[fake_tool_call], content=None))
         ]
     )
 

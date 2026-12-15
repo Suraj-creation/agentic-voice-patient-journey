@@ -208,9 +208,7 @@ def test_workflow_queue_wait_times_discharge_followups_notifications_and_rbac(
     assert "Simulated queue wait estimate" in q_turn["content"]
 
     # Staff calls next waiting -> advances CARDIO-001 to CALLED & emits queue_update
-    called = client.post(
-        f"/api/v1/queue/department/{dept['id']}/call-next", headers=rec_h
-    )
+    called = client.post(f"/api/v1/queue/department/{dept['id']}/call-next", headers=rec_h)
     assert called.status_code == 200
     assert called.json()["ticket_code"] == "CARDIO-001"
     assert called.json()["status"] == "called"
@@ -348,8 +346,6 @@ def test_workflow_queue_wait_times_discharge_followups_notifications_and_rbac(
     assert demo_dispatch.json()["dispatched_count"] >= 1
 
     # Alice marks her in-app notification as read
-    read_resp = client.patch(
-        f"/api/v1/notifications/{sample_notif_id}/read", headers=alice_h
-    )
+    read_resp = client.patch(f"/api/v1/notifications/{sample_notif_id}/read", headers=alice_h)
     assert read_resp.status_code == 200
     assert read_resp.json()["is_read"] is True

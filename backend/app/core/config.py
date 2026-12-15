@@ -45,7 +45,9 @@ class Settings(BaseSettings):
     AGENT_TIMEZONE: str = "Asia/Kolkata"
 
     # Voice Processing Abstraction (STT / TTS independent of chat deployment)
-    VOICE_PROVIDER: Literal["mock", "azure_openai", "openai"] = "mock"
+    VOICE_PROVIDER: Literal["mock", "azure_openai", "openai", "azure_realtime"] = "mock"
+    VOICE_CONSENT_REVISION: str = "1"
+    AZURE_OPENAI_REALTIME_DEPLOYMENT: str = "gpt-realtime"
     AZURE_OPENAI_STT_DEPLOYMENT: str = ""
     AZURE_OPENAI_TTS_DEPLOYMENT: str = ""
     OPENAI_STT_MODEL: str = "whisper-1"
@@ -60,9 +62,11 @@ class Settings(BaseSettings):
     KNOWLEDGE_BASE_DIR: str = "data/knowledge_base"
 
     # Multilingual & Translation Provider Abstraction (English, Hindi, Kannada, Bengali)
-    TRANSLATION_PROVIDER: Literal["mock", "indictrans2_http", "indictrans2_local", "gemini"] = (
-        "mock"
-    )
+    TRANSLATION_PROVIDER: Literal[
+        "mock", "indictrans2_http", "indictrans2_local", "gemini", "azure_openai"
+    ] = "mock"
+    # Video consults: rooms are generated per consult; point at a self-hosted Jitsi or JaaS.
+    VIDEO_MEETING_BASE_URL: str = "https://meet.jit.si"
     INDICTRANS2_ENDPOINT_URL: str = ""
     INDICTRANS2_MODEL_NAME: str = "ai4bharat/indictrans2-en-indic-dist-200M"
     TRANSLATION_TIMEOUT_SECONDS: float = 15.0
@@ -100,6 +104,15 @@ class Settings(BaseSettings):
                     "AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY, and AZURE_OPENAI_DEPLOYMENT "
                     "must be set when LLM_PROVIDER=azure_openai."
                 )
+        if self.VOICE_PROVIDER == "azure_realtime" and (
+            not self.AZURE_OPENAI_ENDPOINT.strip()
+            or not self.AZURE_OPENAI_API_KEY.strip()
+            or not self.AZURE_OPENAI_REALTIME_DEPLOYMENT.strip()
+        ):
+            raise ValueError(
+                "AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY, and "
+                "AZURE_OPENAI_REALTIME_DEPLOYMENT must be set when VOICE_PROVIDER=azure_realtime."
+            )
         if self.LLM_PROVIDER == "openai" and not self.OPENAI_API_KEY.strip():
             raise ValueError("OPENAI_API_KEY must be set when LLM_PROVIDER=openai.")
         if self.EMBEDDING_PROVIDER == "gemini" and not self.GEMINI_API_KEY.strip():

@@ -79,9 +79,7 @@ def get_appointment(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> AppointmentRead:
-    appt = AppointmentService.get_for_actor(
-        db, appointment_id=appointment_id, actor=current_user
-    )
+    appt = AppointmentService.get_for_actor(db, appointment_id=appointment_id, actor=current_user)
     return AppointmentRead.model_validate(appt)
 
 

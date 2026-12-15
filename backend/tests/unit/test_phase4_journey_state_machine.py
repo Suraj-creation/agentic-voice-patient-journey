@@ -214,8 +214,7 @@ def test_journey_policy_guards_interrupt_resume_and_staff_override(
     )
     assert appt.status_code == 201
     assert (
-        client.get(f"/api/v1/journeys/{j_id}", headers=p_h).json()["current_stage"]
-        == "APPOINTMENT"
+        client.get(f"/api/v1/journeys/{j_id}", headers=p_h).json()["current_stage"] == "APPOINTMENT"
     )
 
     # Policy guard: submitting registration (pending) does NOT advance stage to REGISTRATION
@@ -225,8 +224,7 @@ def test_journey_policy_guards_interrupt_resume_and_staff_override(
         json={"journey_id": j_id, "submitted_info": {"consent_accepted": True}},
     ).json()
     assert (
-        client.get(f"/api/v1/journeys/{j_id}", headers=p_h).json()["current_stage"]
-        == "APPOINTMENT"
+        client.get(f"/api/v1/journeys/{j_id}", headers=p_h).json()["current_stage"] == "APPOINTMENT"
     )
 
     # Policy guard: check-in without verified registration fails (422)
@@ -261,9 +259,7 @@ def test_journey_policy_guards_interrupt_resume_and_staff_override(
     )
     assert visit.status_code == 201
     v_id = visit.json()["id"]
-    assert (
-        client.get(f"/api/v1/journeys/{j_id}", headers=p_h).json()["current_stage"] == "VISIT"
-    )
+    assert client.get(f"/api/v1/journeys/{j_id}", headers=p_h).json()["current_stage"] == "VISIT"
 
     # Policy guard: draft discharge does NOT advance stage to DISCHARGE
     dis = client.post(
@@ -271,9 +267,7 @@ def test_journey_policy_guards_interrupt_resume_and_staff_override(
         headers=nurse_h,
         json={"visit_id": v_id, "approved_instructions": "Drink water and rest."},
     ).json()
-    assert (
-        client.get(f"/api/v1/journeys/{j_id}", headers=p_h).json()["current_stage"] == "VISIT"
-    )
+    assert client.get(f"/api/v1/journeys/{j_id}", headers=p_h).json()["current_stage"] == "VISIT"
 
     # Admin/Doctor approves discharge -> advances to DISCHARGE
     assert (

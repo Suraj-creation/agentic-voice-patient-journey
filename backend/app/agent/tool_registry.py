@@ -194,9 +194,7 @@ class AgentToolRegistry:
         data_dict = validated_output.model_dump(mode="json")
         pending_action = data_dict.get("pending_action")
         requires_confirmation = bool(data_dict.get("requires_confirmation", False))
-        summary = str(
-            data_dict.get("summary") or f"Executed '{tool.name}' successfully."
-        )
+        summary = str(data_dict.get("summary") or f"Executed '{tool.name}' successfully.")
 
         self._log_execution(
             tool=tool,

@@ -1,11 +1,4 @@
-import {
-  CheckCircle2,
-  Circle,
-  PauseCircle,
-  PlayCircle,
-  PlusCircle,
-  Route,
-} from "lucide-react";
+import { ArrowRight, Check, PauseCircle, PlayCircle, PlusCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, api } from "@/api/client";
@@ -15,21 +8,126 @@ import {
   LoadingState,
   SuccessAlert,
 } from "@/components/common/FeedbackStates";
-import { Badge } from "@/components/ui/badge";
+import { Field } from "@/components/common/Field";
+import { PageHeader } from "@/components/common/PageHeader";
+import { SectionCard } from "@/components/common/SectionCard";
+import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import type { JourneyHistoryEntry, JourneyStage } from "@/types/api";
+import { formatHospitalDateTimeShort } from "@/lib/hospitalTime";
+import { humanize } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import type { JourneyEventRead, JourneyHistoryEntry, JourneyStage } from "@/types/api";
 
 const ORDERED_STAGES: Array<{ key: JourneyStage; label: string }> = [
-  { key: "ENQUIRY", label: "1. Enquiry" },
-  { key: "APPOINTMENT", label: "2. Appointment" },
-  { key: "REGISTRATION", label: "3. Registration" },
-  { key: "VISIT", label: "4. Visit" },
-  { key: "DISCHARGE", label: "5. Discharge" },
-  { key: "FOLLOW_UP", label: "6. Follow-Up" },
-  { key: "COMPLETED", label: "7. Completed" },
+  { key: "ENQUIRY", label: "Enquiry" },
+  { key: "APPOINTMENT", label: "Appointment" },
+  { key: "REGISTRATION", label: "Registration" },
+  { key: "VISIT", label: "Visit" },
+  { key: "DISCHARGE", label: "Discharge" },
+  { key: "FOLLOW_UP", label: "Follow-up" },
+  { key: "COMPLETED", label: "Completed" },
 ];
+
+const stageLabel = (stage: JourneyStage | null | undefined) =>
+  ORDERED_STAGES.find((s) => s.key === stage)?.label ?? humanize(stage);
+
+function Stepper({ stage }: { stage: JourneyStage }) {
+  const activeIndex = ORDERED_STAGES.findIndex((s) => s.key === stage);
+  const finished = stage === "COMPLETED";
+  return (
+    <ol aria-label="Journey progress" className="flex flex-col sm:flex-row">
+      {ORDERED_STAGES.map((st, idx) => {
+        const done = finished || activeIndex > idx;
+        const current = !finished && activeIndex === idx;
+        const last = idx === ORDERED_STAGES.length - 1;
+        return (
+          <li
+            key={st.key}
+            aria-current={current ? "step" : undefined}
+            className="relative flex gap-3 pb-6 last:pb-0 sm:flex-1 sm:flex-col sm:items-center sm:gap-2 sm:pb-0 sm:text-center"
+          >
+            {!last && (
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "absolute left-[13px] top-7 h-[calc(100%-1.75rem)] w-0.5 sm:left-1/2 sm:top-[13px] sm:h-0.5 sm:w-full",
+                  done ? "bg-brand-700" : "bg-line-strong"
+                )}
+              />
+            )}
+            <span
+              aria-hidden="true"
+              className={cn(
+                "relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2",
+                done && "border-brand-700 bg-brand-700 text-white",
+                current && "border-brand-700 bg-surface ring-4 ring-brand-100",
+                !done && !current && "border-line-strong bg-surface"
+              )}
+            >
+              {done && <Check className="h-4 w-4" />}
+              {current && <span className="h-2.5 w-2.5 rounded-full bg-brand-700" />}
+            </span>
+            <span
+              className={cn(
+                "pt-0.5 text-sm sm:pt-0",
+                current ? "font-bold text-ink" : done ? "font-medium text-ink-2" : "text-ink-3"
+              )}
+            >
+              {st.label}
+              <span className="sr-only">{done ? " (done)" : current ? " (current)" : " (upcoming)"}</span>
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function eventWho(ev: JourneyEventRead): string {
+  const source =
+    ev.trigger_source === "patient_action"
+      ? "You"
+      : ev.trigger_source.startsWith("staff")
+        ? "Hospital staff"
+        : "Automatic update";
+  return ev.actor_role && source !== "You" ? `${source} (${humanize(ev.actor_role)})` : source;
+}
+
+function Timeline({ events }: { events: JourneyEventRead[] }) {
+  if (events.length === 0) return <p className="text-sm text-ink-3">No activity recorded yet.</p>;
+  return (
+    <ol>
+      {events.map((ev, i) => (
+        <li key={ev.id} className="relative flex gap-3 pb-5 last:pb-0">
+          {i < events.length - 1 && (
+            <span aria-hidden="true" className="absolute left-[5px] top-4 h-[calc(100%-0.5rem)] w-px bg-line-strong" />
+          )}
+          <span aria-hidden="true" className="relative z-10 mt-1.5 h-[11px] w-[11px] shrink-0 rounded-full border-2 border-brand-700 bg-surface" />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+              <p className="text-sm font-semibold text-ink">{humanize(ev.event_type)}</p>
+              <p className="text-sm text-ink-3">{formatHospitalDateTimeShort(ev.created_at)}</p>
+            </div>
+            <p className="flex flex-wrap items-center gap-1.5 text-sm text-ink-2">
+              {ev.from_stage ? (
+                <>
+                  Stage: {stageLabel(ev.from_stage)}
+                  <ArrowRight className="h-3.5 w-3.5 text-ink-3" aria-label="to" />
+                  {stageLabel(ev.to_stage)}
+                </>
+              ) : (
+                <>Stage: {stageLabel(ev.to_stage)}</>
+              )}
+            </p>
+            {ev.notes && <p className="mt-0.5 text-sm text-ink-2">{ev.notes}</p>}
+            <p className="text-sm text-ink-3">{eventWho(ev)}</p>
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 export function JourneyTrackerPage() {
   const [history, setHistory] = useState<JourneyHistoryEntry[]>([]);
@@ -71,140 +169,86 @@ export function JourneyTrackerPage() {
     }
   };
 
+  const startJourney = () =>
+    runAction(() => api.journeys.create({ preferred_language: "en" }), "New journey started.");
+
   if (loading) return <LoadingState message="Loading journey tracker..." />;
 
   const latest = history[0] || null;
-  const activeStageIndex = latest
-    ? ORDERED_STAGES.findIndex((s) => s.key === latest.journey.current_stage)
-    : -1;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Patient Journey Tracker</h1>
-          <p className="text-xs text-muted-foreground">
-            Backend-controlled 7-stage progress, interruption/resumption, and persistent audit log.
-          </p>
-        </div>
-        <Button
-          size="sm"
-          disabled={busy}
-          onClick={() =>
-            runAction(() => api.journeys.create({ preferred_language: "en" }), "New journey started.")
-          }
-          className="gap-1.5"
-        >
-          <PlusCircle className="h-4 w-4" /> Start New Journey
-        </Button>
-      </div>
+      <PageHeader
+        title="My journey"
+        description="Follow where you are in your hospital visit and see everything that has happened so far."
+        actions={
+          <Button disabled={busy} onClick={startJourney}>
+            <PlusCircle className="h-4 w-4" aria-hidden="true" /> Start New Journey
+          </Button>
+        }
+      />
 
-      <ErrorAlert message={error} />
+      {error && (
+        <div className="space-y-2">
+          <ErrorAlert message={error} />
+          <Button size="sm" variant="outline" onClick={loadHistory}>
+            Retry
+          </Button>
+        </div>
+      )}
       <SuccessAlert message={success} />
 
       {!latest ? (
         <EmptyState
-          title="No Patient Journeys Yet"
-          description="Start your first hospital journey to track appointments, registration, visit, discharge, and follow-up."
-          action={
-            <Button
-              onClick={() =>
-                runAction(
-                  () => api.journeys.create({ preferred_language: "en" }),
-                  "New journey started."
-                )
-              }
-            >
-              Start My Journey
-            </Button>
-          }
+          title="No journeys yet"
+          description="Start your first hospital journey to track your appointment, registration, visit, discharge and follow-up in one place."
+          action={<Button onClick={startJourney}>Start My Journey</Button>}
         />
       ) : (
         <>
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
-                <span className="flex items-center gap-2">
-                  <Route className="h-4 w-4 text-primary" /> Current Stage Progress
-                </span>
-                <div className="flex items-center gap-2">
-                  <Badge
-                    variant={
-                      latest.journey.status === "interrupted"
-                        ? "warning"
-                        : latest.journey.status === "completed"
-                          ? "success"
-                          : "outline"
-                    }
-                  >
-                    {latest.journey.status}
-                  </Badge>
-                  <Badge>{latest.journey.current_stage}</Badge>
-                </div>
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid gap-2 sm:grid-cols-4 lg:grid-cols-7">
-                {ORDERED_STAGES.map((st, idx) => {
-                  const done =
-                    latest.journey.current_stage === "COMPLETED" || activeStageIndex > idx;
-                  const current =
-                    latest.journey.current_stage !== "COMPLETED" && activeStageIndex === idx;
-                  return (
-                    <div
-                      key={st.key}
-                      className={`flex flex-col items-center rounded-md border p-2.5 text-center text-[11px] ${
-                        current
-                          ? "border-primary bg-primary/10 font-semibold text-primary"
-                          : done
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                            : "bg-slate-50 text-muted-foreground"
-                      }`}
-                    >
-                      {done ? (
-                        <CheckCircle2 className="mb-1 h-4 w-4 text-emerald-600" />
-                      ) : (
-                        <Circle className="mb-1 h-4 w-4" />
-                      )}
-                      <span>{st.label}</span>
-                    </div>
-                  );
-                })}
-              </div>
+          <SectionCard
+            title="Where you are now"
+            description={`Current stage: ${stageLabel(latest.journey.current_stage)}`}
+            action={<StatusBadge status={latest.journey.status} />}
+          >
+            <div className="space-y-5">
+              <Stepper stage={latest.journey.current_stage} />
 
               {latest.journey.status === "interrupted" && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                  <div>
-                    <div className="font-semibold">Journey Interrupted</div>
-                    <div>{latest.journey.interruption_reason || "Paused by user or staff."}</div>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning-line bg-warning-soft p-4 text-warning-ink">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold">Journey interrupted</p>
+                    <p className="text-sm">
+                      {latest.journey.interruption_reason || "Paused by you or hospital staff."}
+                    </p>
                   </div>
                   <Button
-                    size="sm"
                     disabled={busy}
                     onClick={() =>
-                      runAction(
-                        () => api.journeys.resume(latest.journey.id),
-                        "Journey resumed."
-                      )
+                      runAction(() => api.journeys.resume(latest.journey.id), "Journey resumed.")
                     }
-                    className="gap-1.5"
                   >
-                    <PlayCircle className="h-4 w-4" /> Resume Journey
+                    <PlayCircle className="h-4 w-4" aria-hidden="true" /> Resume Journey
                   </Button>
                 </div>
               )}
 
               {latest.journey.status === "active" && (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs">
-                  <div className="flex flex-1 items-center gap-2">
-                    <Input
-                      placeholder="Reason to pause/interrupt journey (min 3 chars)"
-                      value={interruptReason}
-                      onChange={(e) => setInterruptReason(e.target.value)}
-                      className="h-8 max-w-sm"
-                    />
+                <div className="flex flex-wrap items-end justify-between gap-4 border-t border-line pt-4">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-end gap-2">
+                    <Field
+                      id="interrupt-reason"
+                      label="Pause this journey"
+                      hint="Tell us why (at least 3 characters)."
+                      className="w-full max-w-sm"
+                    >
+                      <Input
+                        placeholder="e.g. Travelling this week"
+                        value={interruptReason}
+                        onChange={(e) => setInterruptReason(e.target.value)}
+                      />
+                    </Field>
                     <Button
-                      size="sm"
                       variant="outline"
                       disabled={busy || interruptReason.trim().length < 3}
                       onClick={() =>
@@ -213,77 +257,46 @@ export function JourneyTrackerPage() {
                           setInterruptReason("");
                         }, "Journey interrupted.")
                       }
-                      className="gap-1"
+                      className="mb-[22px]"
                     >
-                      <PauseCircle className="h-3.5 w-3.5" /> Interrupt
+                      <PauseCircle className="h-4 w-4" aria-hidden="true" /> Interrupt
                     </Button>
                   </div>
 
                   {(latest.journey.current_stage === "DISCHARGE" ||
                     latest.journey.current_stage === "FOLLOW_UP") && (
                     <Button
-                      size="sm"
                       disabled={busy}
                       onClick={() =>
                         runAction(
                           () => api.journeys.complete(latest.journey.id),
-                          "Journey marked COMPLETED."
+                          "Journey marked as completed."
                         )
                       }
-                      className="gap-1"
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Complete Journey
+                      <Check className="h-4 w-4" aria-hidden="true" /> Complete Journey
                     </Button>
                   )}
                 </div>
               )}
-            </CardContent>
-          </Card>
+            </div>
+          </SectionCard>
 
-          <div className="space-y-4">
+          <section aria-labelledby="history-heading" className="space-y-3">
+            <h2 id="history-heading" className="text-heading text-ink">
+              Journey history
+            </h2>
             {history.map((entry) => (
-              <Card key={entry.journey.id}>
-                <CardHeader className="pb-2">
-                  <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <span>
-                      Journey started {new Date(entry.journey.created_at).toLocaleString()}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline">{entry.journey.status}</Badge>
-                      <Badge>{entry.journey.current_stage}</Badge>
-                    </div>
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 text-xs">
-                  {entry.events.map((ev) => (
-                    <div
-                      key={ev.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded border bg-slate-50 px-3 py-2"
-                    >
-                      <div className="space-y-0.5">
-                        <div>
-                          <Badge variant="secondary" className="mr-2 text-[10px]">
-                            {ev.event_type}
-                          </Badge>
-                          <span className="font-medium text-slate-900">
-                            {ev.from_stage ? `${ev.from_stage} → ${ev.to_stage}` : ev.to_stage}
-                          </span>
-                          <span className="ml-2 text-muted-foreground">
-                            ({ev.trigger_source}
-                            {ev.actor_role ? ` · ${ev.actor_role}` : ""})
-                          </span>
-                        </div>
-                        {ev.notes && <div className="text-slate-600">{ev.notes}</div>}
-                      </div>
-                      <span className="text-muted-foreground">
-                        {new Date(ev.created_at).toLocaleString()}
-                      </span>
-                    </div>
-                  ))}
-                </CardContent>
-              </Card>
+              <SectionCard
+                key={entry.journey.id}
+                title={`Journey started ${formatHospitalDateTimeShort(entry.journey.created_at)}`}
+                description={`Stage: ${stageLabel(entry.journey.current_stage)}`}
+                action={<StatusBadge status={entry.journey.status} />}
+              >
+                <Timeline events={entry.events} />
+              </SectionCard>
             ))}
-          </div>
+          </section>
         </>
       )}
     </div>

@@ -28,9 +28,7 @@ class RegistrationService:
         )
         journey: PatientJourney | None = None
         if payload.journey_id is not None:
-            journey = JourneyService.get_for_actor(
-                db, journey_id=payload.journey_id, actor=actor
-            )
+            journey = JourneyService.get_for_actor(db, journey_id=payload.journey_id, actor=actor)
             if journey.patient_id != patient.id:
                 raise ForbiddenError("Journey does not belong to the target patient.")
 
@@ -81,9 +79,7 @@ class RegistrationService:
         return list(db.scalars(stmt.order_by(Registration.created_at.desc())).all())
 
     @staticmethod
-    def get_for_actor(
-        db: Session, *, registration_id: UUID, actor: User
-    ) -> Registration:
+    def get_for_actor(db: Session, *, registration_id: UUID, actor: User) -> Registration:
         reg = db.get(Registration, registration_id)
         if reg is None:
             raise NotFoundError("Registration not found.")
@@ -109,9 +105,8 @@ class RegistrationService:
 
         if payload.verification_status == VerificationStatus.PENDING:
             raise ValidationDomainError("Verification decision must be 'verified' or 'rejected'.")
-        if (
-            payload.verification_status == VerificationStatus.REJECTED
-            and not (payload.rejection_reason and payload.rejection_reason.strip())
+        if payload.verification_status == VerificationStatus.REJECTED and not (
+            payload.rejection_reason and payload.rejection_reason.strip()
         ):
             raise ValidationDomainError(
                 "A rejection_reason is required when rejecting registration."

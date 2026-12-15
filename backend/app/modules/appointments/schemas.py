@@ -1,8 +1,9 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.hospital_time import as_utc
 from app.modules.appointments.models import AppointmentStatus
 
 
@@ -46,3 +47,9 @@ class AppointmentRead(BaseModel):
     reason_for_visit: str | None
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("scheduled_at")
+    @classmethod
+    def _scheduled_at_is_utc(cls, v: datetime) -> datetime:
+        # SQLite drops tzinfo; never emit a naive instant (browsers would read it as local).
+        return as_utc(v)

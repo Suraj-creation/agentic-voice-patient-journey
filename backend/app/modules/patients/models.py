@@ -12,9 +12,7 @@ class Patient(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     __tablename__ = "patients"
 
-    patient_code: Mapped[str] = mapped_column(
-        String(32), unique=True, index=True, nullable=False
-    )
+    patient_code: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),
         unique=True,
@@ -40,9 +38,7 @@ class Patient(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         "Registration", back_populates="patient", cascade="all, delete-orphan"
     )
     visits = relationship("Visit", back_populates="patient", cascade="all, delete-orphan")
-    follow_ups = relationship(
-        "FollowUp", back_populates="patient", cascade="all, delete-orphan"
-    )
+    follow_ups = relationship("FollowUp", back_populates="patient", cascade="all, delete-orphan")
     notifications = relationship(
         "Notification", back_populates="patient", cascade="all, delete-orphan"
     )

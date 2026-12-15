@@ -138,9 +138,7 @@ class JourneyService:
         return journey
 
     @staticmethod
-    def list_events_for_actor(
-        db: Session, *, journey_id: UUID, actor: User
-    ) -> list[JourneyEvent]:
+    def list_events_for_actor(db: Session, *, journey_id: UUID, actor: User) -> list[JourneyEvent]:
         journey = JourneyService.get_for_actor(db, journey_id=journey_id, actor=actor)
         return list(
             db.scalars(

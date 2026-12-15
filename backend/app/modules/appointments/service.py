@@ -12,6 +12,12 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationDomainError,
 )
+from app.core.hospital_time import (
+    format_hospital,
+    hospital_day_bounds_utc,
+    hospital_local_to_utc,
+    to_hospital,
+)
 from app.db.base import utc_now
 from app.modules.appointments.models import Appointment, AppointmentStatus
 from app.modules.appointments.schemas import (
@@ -31,6 +37,16 @@ from app.modules.journeys.state_machine import validate_stage_transition
 from app.modules.notifications.models import NotificationType
 from app.modules.notifications.service import NotificationService
 from app.modules.patients.service import PatientService
+
+
+def _utcnow() -> datetime:
+    """Current instant; module-level so tests can pin it."""
+    return datetime.now(timezone.utc)
+
+
+def _ensure_not_past(scheduled_utc: datetime) -> None:
+    if scheduled_utc <= _utcnow():
+        raise ValidationDomainError("That time has already passed. Please choose a later slot.")
 
 
 def _normalize_utc(dt: datetime) -> datetime:
@@ -59,8 +75,8 @@ class AppointmentService:
         if not doctors:
             return []
 
-        day_start = datetime.combine(target_date, datetime.min.time(), tzinfo=timezone.utc)
-        day_end = day_start + timedelta(days=1)
+        # target_date is a hospital-local calendar date; windows are hospital wall-clock times.
+        day_start, day_end = hospital_day_bounds_utc(target_date)
         doctor_ids = [d.id for d in doctors]
 
         booked_rows = db.execute(
@@ -73,6 +89,7 @@ class AppointmentService:
         ).all()
         booked_set = {(row[0], _normalize_utc(row[1])) for row in booked_rows}
 
+        now = _utcnow()
         weekday = target_date.weekday()
         slots: list[AvailableSlotRead] = []
         for doctor in doctors:
@@ -86,17 +103,19 @@ class AppointmentService:
                 .order_by(DoctorAvailability.start_time.asc())
             ).all()
             for win in windows:
-                cursor = datetime.combine(target_date, win.start_time, tzinfo=timezone.utc)
-                end_dt = datetime.combine(target_date, win.end_time, tzinfo=timezone.utc)
+                # Step in local wall-clock time, then convert each slot to a real UTC instant.
+                cursor = datetime.combine(target_date, win.start_time)
+                end_dt = datetime.combine(target_date, win.end_time)
                 step = timedelta(minutes=win.slot_duration_minutes)
                 while cursor + step <= end_dt:
-                    if (doctor.id, cursor) not in booked_set:
+                    slot_utc = hospital_local_to_utc(target_date, cursor.time())
+                    if slot_utc > now and (doctor.id, slot_utc) not in booked_set:
                         slots.append(
                             AvailableSlotRead(
                                 doctor_id=doctor.id,
                                 doctor_name=doctor.full_name,
                                 department_id=doctor.department_id,
-                                scheduled_at=cursor,
+                                scheduled_at=slot_utc,
                                 duration_minutes=win.slot_duration_minutes,
                             )
                         )
@@ -112,6 +131,7 @@ class AppointmentService:
             raise NotFoundError("Doctor not found.")
         if not doctor.is_active:
             raise ValidationDomainError("Selected doctor is currently inactive.")
+        _ensure_not_past(scheduled_utc)
 
         has_any_windows = (
             db.scalar(
@@ -120,8 +140,9 @@ class AppointmentService:
             is not None
         )
         if has_any_windows:
-            weekday = scheduled_utc.weekday()
-            slot_time = scheduled_utc.timetz().replace(tzinfo=None)
+            local = to_hospital(scheduled_utc)
+            weekday = local.weekday()
+            slot_time = local.time()
             matching_window = db.scalar(
                 select(DoctorAvailability).where(
                     DoctorAvailability.doctor_id == doctor.id,
@@ -206,7 +227,7 @@ class AppointmentService:
                 trigger_source=trigger,
                 actor=actor,
                 event_type=event_type,
-                notes=f"Appointment confirmed for {scheduled_utc.isoformat()}.",
+                notes=f"Appointment confirmed for {format_hospital(scheduled_utc)}.",
                 metadata={"appointment_id": str(appointment.id)},
             )
 
@@ -215,7 +236,7 @@ class AppointmentService:
             db,
             patient_id=patient_id,
             notification_type=NotificationType.APPOINTMENT_CONFIRMATION,
-            message=f"Appointment confirmed for {scheduled_utc.isoformat()}.",
+            message=f"Appointment confirmed for {format_hospital(scheduled_utc)}.",
             scheduled_at=now,
             deliver_immediately=True,
         )
@@ -226,7 +247,7 @@ class AppointmentService:
             notification_type=NotificationType.APPOINTMENT_REMINDER,
             message=(
                 f"Reminder: Upcoming hospital appointment scheduled at "
-                f"{scheduled_utc.isoformat()}."
+                f"{format_hospital(scheduled_utc)}."
             ),
             scheduled_at=reminder_at,
             deliver_immediately=False,
@@ -234,17 +255,13 @@ class AppointmentService:
         return appointment
 
     @staticmethod
-    def book_appointment(
-        db: Session, *, actor: User, payload: AppointmentCreate
-    ) -> Appointment:
+    def book_appointment(db: Session, *, actor: User, payload: AppointmentCreate) -> Appointment:
         patient = PatientService.resolve_patient_for_actor(
             db, actor=actor, requested_patient_id=payload.patient_id
         )
         journey: PatientJourney | None = None
         if payload.journey_id is not None:
-            journey = JourneyService.get_for_actor(
-                db, journey_id=payload.journey_id, actor=actor
-            )
+            journey = JourneyService.get_for_actor(db, journey_id=payload.journey_id, actor=actor)
             if journey.patient_id != patient.id:
                 raise ForbiddenError("Journey does not belong to the target patient.")
 
@@ -291,9 +308,7 @@ class AppointmentService:
         return list(db.scalars(stmt.order_by(Appointment.scheduled_at.asc())).all())
 
     @staticmethod
-    def get_for_actor(
-        db: Session, *, appointment_id: UUID, actor: User
-    ) -> Appointment:
+    def get_for_actor(db: Session, *, appointment_id: UUID, actor: User) -> Appointment:
         appointment = db.get(Appointment, appointment_id)
         if appointment is None:
             raise NotFoundError("Appointment not found.")
@@ -306,9 +321,7 @@ class AppointmentService:
         return appointment
 
     @staticmethod
-    def cancel_appointment(
-        db: Session, *, appointment_id: UUID, actor: User
-    ) -> Appointment:
+    def cancel_appointment(db: Session, *, appointment_id: UUID, actor: User) -> Appointment:
         appointment = AppointmentService.get_for_actor(
             db, appointment_id=appointment_id, actor=actor
         )
@@ -365,9 +378,7 @@ class AppointmentService:
         actor: User,
         payload: AppointmentRescheduleRequest,
     ) -> Appointment:
-        old_appt = AppointmentService.get_for_actor(
-            db, appointment_id=appointment_id, actor=actor
-        )
+        old_appt = AppointmentService.get_for_actor(db, appointment_id=appointment_id, actor=actor)
         if old_appt.status not in {AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED}:
             raise ValidationDomainError(
                 f"Cannot reschedule appointment in '{old_appt.status.value}' status."
@@ -375,12 +386,12 @@ class AppointmentService:
 
         target_doctor_id = payload.new_doctor_id or old_appt.doctor_id
         new_scheduled_utc = _normalize_utc(payload.new_scheduled_at)
-        if (
-            target_doctor_id == old_appt.doctor_id
-            and new_scheduled_utc == _normalize_utc(old_appt.scheduled_at)
+        if target_doctor_id == old_appt.doctor_id and new_scheduled_utc == _normalize_utc(
+            old_appt.scheduled_at
         ):
             raise ValidationDomainError("New appointment time must differ from current slot.")
 
+        _ensure_not_past(new_scheduled_utc)  # before mutating old_appt
         journey = db.get(PatientJourney, old_appt.journey_id) if old_appt.journey_id else None
 
         # Atomic transaction: cancel old appointment and book new slot; roll back both on conflict

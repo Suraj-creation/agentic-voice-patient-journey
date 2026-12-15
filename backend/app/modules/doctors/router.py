@@ -67,9 +67,7 @@ def get_doctor_availability(
     db: Annotated[Session, Depends(get_db)],
     day_of_week: Annotated[int | None, Query(ge=0, le=6)] = None,
 ) -> list[DoctorAvailabilityRead]:
-    windows = DoctorService.list_availability(
-        db, doctor_id=doctor_id, day_of_week=day_of_week
-    )
+    windows = DoctorService.list_availability(db, doctor_id=doctor_id, day_of_week=day_of_week)
     return [DoctorAvailabilityRead.model_validate(w) for w in windows]
 
 

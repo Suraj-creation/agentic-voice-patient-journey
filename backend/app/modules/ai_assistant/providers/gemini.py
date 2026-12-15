@@ -33,9 +33,7 @@ class GeminiLLMProvider(LLMProvider):
             try:
                 return future.result(timeout=self._timeout_seconds)
             except FuturesTimeoutError as exc:
-                raise ExternalServiceError(
-                    "Gemini API request timed out; please retry."
-                ) from exc
+                raise ExternalServiceError("Gemini API request timed out; please retry.") from exc
             except Exception as exc:
                 logger.warning("Gemini API invocation failed: %s", type(exc).__name__)
                 raise ExternalServiceError(

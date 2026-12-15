@@ -103,9 +103,7 @@ class AssistantToolkit:
         ]
 
     @staticmethod
-    def book_appointment(
-        db: Session, *, actor: User, args: BookAppointmentArgs
-    ) -> dict[str, Any]:
+    def book_appointment(db: Session, *, actor: User, args: BookAppointmentArgs) -> dict[str, Any]:
         """Execute validated appointment booking strictly on authenticated caller's behalf."""
         appt = AppointmentService.book_appointment(
             db,
@@ -168,9 +166,7 @@ class AssistantToolkit:
             return {"found": False, "detail": "No hospital visits found."}
         latest_visit = visits[0]
         try:
-            pos = QueueService.get_position_for_visit(
-                db, visit_id=latest_visit.id, actor=actor
-            )
+            pos = QueueService.get_position_for_visit(db, visit_id=latest_visit.id, actor=actor)
             return {
                 "found": True,
                 "visit_id": str(latest_visit.id),

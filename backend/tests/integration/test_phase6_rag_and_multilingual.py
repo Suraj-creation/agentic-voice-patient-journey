@@ -17,7 +17,7 @@ from app.modules.ai_assistant.translation.safety import (
     TranslationSafetyValidator,
 )
 from app.modules.auth.models import User, UserRole
-from app.modules.rag.ingestion import KnowledgeIngestionService
+from app.modules.rag.ingestion import KnowledgeIngestionService, resolve_knowledge_base_dir
 
 
 class _CorruptedTranslationProvider(TranslationProvider):
@@ -115,24 +115,26 @@ def test_rag_ingestion_retrieval_citations_irrelevant_and_missing(
 ) -> None:
     _patient, pat_h, _staff_h, admin_h = _setup_staff_and_patient(client, db_session)
 
-    # Admin ingests synthetic 8-document hospital knowledge base; patients cannot trigger ingest
+    # Admin ingests the topic-folder hospital knowledge base; patients cannot trigger ingest
+    kb_files = list(resolve_knowledge_base_dir().rglob("*.md"))
+    n_docs = len(kb_files)
     assert client.post("/api/v1/knowledge/ingest", headers=pat_h).status_code == 403
 
     ingest = client.post("/api/v1/knowledge/ingest", headers=admin_h)
     assert ingest.status_code == 200
     report = ingest.json()
-    assert report["documents_scanned"] == 8
-    assert report["documents_ingested"] == 8
-    assert report["chunks_created"] >= 8
+    assert report["documents_scanned"] == n_docs
+    assert report["documents_ingested"] == n_docs
+    assert report["chunks_created"] >= n_docs
 
     # Idempotent re-ingestion skips unchanged files
     second = client.post("/api/v1/knowledge/ingest", headers=admin_h)
     assert second.status_code == 200
-    assert second.json()["documents_skipped"] == 8
+    assert second.json()["documents_skipped"] == n_docs
     assert second.json()["documents_ingested"] == 0
 
     docs = client.get("/api/v1/knowledge/documents", headers=pat_h).json()
-    assert len(docs) == 8
+    assert len(docs) == n_docs
 
     # Start assistant conversation
     conv_id = client.post("/api/v1/assistant/conversations", headers=pat_h, json={}).json()["id"]
@@ -146,7 +148,7 @@ def test_rag_ingestion_retrieval_citations_irrelevant_and_missing(
     assert q_visit.status_code == 201
     msg_visit = q_visit.json()["assistant_message"]
     assert "11:00 AM to 12:00 PM" in msg_visit["content"]
-    assert any(c["category"] == "visiting_hours" for c in msg_visit["citations"])
+    assert any(c["category"] == "facilities_and_visiting" for c in msg_visit["citations"])
 
     # 2. FAQ retrieval: Department location -> cites Department Locations
     q_dept = client.post(
@@ -156,19 +158,18 @@ def test_rag_ingestion_retrieval_citations_irrelevant_and_missing(
     )
     assert q_dept.status_code == 201
     msg_dept = q_dept.json()["assistant_message"]
-    assert "Floor 2" in msg_dept["content"]
-    assert any(c["category"] == "department_locations" for c in msg_dept["citations"])
+    assert "Block A, 2nd floor" in msg_dept["content"]  # from the directory (seed) values
+    assert any(c["category"] == "departments_and_services" for c in msg_dept["citations"])
 
     # 3. FAQ retrieval: Insurance & Billing
     q_ins = client.post(
         f"/api/v1/assistant/conversations/{conv_id}/messages",
         headers=pat_h,
-        json={"content": "Which synthetic insurance plans are accepted and when is co-pay billed?"},
+        json={"content": "Which insurance plans are accepted and when is co-pay billed?"},
     )
     assert q_ins.status_code == 201
-    assert any(
-        c["category"] == "insurance_billing" for c in q_ins.json()["assistant_message"]["citations"]
-    )
+    ins_citations = q_ins.json()["assistant_message"]["citations"]
+    assert any(c["category"] == "billing_insurance_payments" for c in ins_citations)
 
     # 4. Irrelevant question -> no hallucination, insufficient evidence, directs to staff
     q_irrel = client.post(
@@ -179,8 +180,8 @@ def test_rag_ingestion_retrieval_citations_irrelevant_and_missing(
     assert q_irrel.status_code == 201
     msg_irrel = q_irrel.json()["assistant_message"]
     assert msg_irrel["citations"] == []
-    assert "sufficient" in msg_irrel["content"].lower()
-    assert "staff" in msg_irrel["content"].lower()
+    assert "cake" not in msg_irrel["content"].lower()  # nothing invented
+    assert "front desk" in msg_irrel["content"].lower()  # actionable alternative, not a dead end
 
     # 5. Missing hospital information -> no fabricated fees or passwords
     q_missing = client.post(
@@ -191,8 +192,8 @@ def test_rag_ingestion_retrieval_citations_irrelevant_and_missing(
     assert q_missing.status_code == 201
     msg_missing = q_missing.json()["assistant_message"]
     assert msg_missing["citations"] == []
-    assert "sufficient" in msg_missing["content"].lower()
-    assert "staff" in msg_missing["content"].lower()
+    assert "front desk" in msg_missing["content"].lower()
+    assert "password is" not in msg_missing["content"].lower()  # no fabricated fee or password
 
 
 def test_multilingual_context_and_indictrans2_adapter(
@@ -248,7 +249,7 @@ def test_multilingual_context_and_indictrans2_adapter(
     )
     assert t_kn.status_code == 201
     assert t_kn.json()["assistant_message"]["detected_language"] == "kn"
-    assert "Floor 2" in t_kn.json()["assistant_message"]["content"]
+    assert "2nd floor" in t_kn.json()["assistant_message"]["content"]
     assert len(t_kn.json()["assistant_message"]["citations"]) >= 1
 
     # Turn 2: Short ASCII follow-up WITHOUT explicit language preserves conversation language ("kn")
@@ -375,9 +376,7 @@ def test_incorrect_translation_and_clinical_discharge_translation_safety(
         headers=staff_h,
         json={
             "approval_status": "approved",
-            "approved_translations": {
-                "hi": "नाश्ते के बाद प्रतिदिन 10 mg लें। चक्कर आने पर गाड़ी न चलाएं।"
-            },
+            "approved_translations": {"hi": "नाश्ते के बाद प्रतिदिन 10 mg लें। चक्कर आने पर गाड़ी न चलाएं।"},
         },
     ).json()
     assert approved["approval_status"] == "approved"

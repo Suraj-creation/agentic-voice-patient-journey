@@ -32,9 +32,7 @@ class Registration(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         index=True,
         nullable=True,
     )
-    submitted_info: Mapped[dict[str, Any]] = mapped_column(
-        JSONType, default=dict, nullable=False
-    )
+    submitted_info: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     verification_status: Mapped[VerificationStatus] = mapped_column(
         make_enum(VerificationStatus, name="registration_verification_status_enum"),
         default=VerificationStatus.PENDING,

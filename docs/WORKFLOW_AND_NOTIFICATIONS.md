@@ -1,5 +1,7 @@
 # Hospital Workflow, Queue Wait-Time Simulation & Notification Architecture
 
+The current scheduler serves the local in-app workflow. The [target integration design](VOICE_COORDINATION_ARCHITECTURE.md#agents-tools-and-integration) defines durable partner commands, delivery receipts, and recovery after an uncertain booking or notification outcome.
+
 ## 1. Queue Management & Simulated Wait-Time Logic
 
 Outpatient queues are managed strictly by hospital staff through `QueueService` (`/api/v1/queue`):

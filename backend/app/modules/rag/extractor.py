@@ -89,7 +89,10 @@ def extract_text_from_file(file_path: Path, *, root_dir: Path | None = None) -> 
         file_path.relative_to(root_dir).as_posix() if root_dir is not None else file_path.name
     )
     title = extract_title(normalized, file_path.stem)
-    category = infer_category(file_path.stem)
+    # Topic folders (data/knowledge_base/<topic>/<file>.md) set the category; root files use the
+    # legacy filename-prefix inference.
+    parts = source_key.split("/")
+    category = parts[0] if len(parts) > 1 else infer_category(file_path.stem)
 
     return ExtractedDocument(
         source_key=source_key,

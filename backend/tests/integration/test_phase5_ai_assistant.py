@@ -112,8 +112,7 @@ def test_ai_assistant_tools_confirmations_safety_and_permissions(
 
     # Staff cannot use patient assistant endpoints (403)
     assert (
-        client.post("/api/v1/assistant/conversations", headers=admin_h, json={}).status_code
-        == 403
+        client.post("/api/v1/assistant/conversations", headers=admin_h, json={}).status_code == 403
     )
 
     # Alice starts conversation
@@ -190,8 +189,7 @@ def test_ai_assistant_tools_confirmations_safety_and_permissions(
     assert proposal["action_type"] == "BOOK_APPOINTMENT"
     assert len(client.get("/api/v1/appointments", headers=alice_h).json()) == 0
     assert (
-        client.get(f"/api/v1/journeys/{j_id}", headers=alice_h).json()["current_stage"]
-        == "ENQUIRY"
+        client.get(f"/api/v1/journeys/{j_id}", headers=alice_h).json()["current_stage"] == "ENQUIRY"
     )
 
     # Bob cannot confirm Alice's proposal (403)

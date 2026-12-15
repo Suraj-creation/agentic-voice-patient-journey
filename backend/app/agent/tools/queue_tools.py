@@ -68,9 +68,7 @@ def _resolve_visit_for_queue(ctx: ToolExecutionContext, args) -> tuple[UUID | No
     if args.visit_id is not None:
         visit = VisitService.get_for_actor(ctx.db, visit_id=args.visit_id, actor=ctx.actor)
         return visit.id, visit.status.value
-    visits = VisitService.list_for_actor(
-        ctx.db, actor=ctx.actor, patient_id=args.patient_id
-    )
+    visits = VisitService.list_for_actor(ctx.db, actor=ctx.actor, patient_id=args.patient_id)
     if not visits:
         return None, None
     return visits[0].id, visits[0].status.value
@@ -107,9 +105,7 @@ def _handle_get_queue_position(
             found=False,
         )
     try:
-        pos = QueueService.get_position_for_visit(
-            ctx.db, visit_id=visit_id, actor=ctx.actor
-        )
+        pos = QueueService.get_position_for_visit(ctx.db, visit_id=visit_id, actor=ctx.actor)
     except NotFoundError:
         return GetQueuePositionOutput(
             summary="Checked in, awaiting queue ticket assignment by staff.",

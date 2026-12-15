@@ -8,13 +8,14 @@ from openai import AzureOpenAI, OpenAI
 
 from app.core.exceptions import ExternalServiceError
 from app.modules.ai_assistant.entities import extract_entities_deterministic
-from app.modules.ai_assistant.intent import detect_intent_deterministic
+from app.modules.ai_assistant.intent import AssistantIntent, detect_intent_deterministic
 from app.modules.ai_assistant.providers.base import (
     LLMMessage,
     LLMPlanDecision,
     LLMProvider,
     LLMStructuredAnalysis,
     LLMToolCall,
+    TurnClassification,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,7 +80,8 @@ class _OpenAIFamilyLLMProvider(LLMProvider):
     ) -> LLMStructuredAnalysis:
         prompt = (
             "Classify the patient message intent and extract entities as valid JSON matching "
-            '{"intent": "<AssistantIntent value>", "entities": {"detected_language": '
+            '{"intent": "<one of: ' + ", ".join(i.value for i in AssistantIntent) + '>", '
+            '"entities": {"detected_language": '
             '"en|hi|kn|bn", '
             '"department_or_specialisation": null|str, "doctor_name": null|str, '
             '"preferred_date": null|"YYYY-MM-DD", "preferred_time": null|"HH:MM", '
@@ -104,6 +106,85 @@ class _OpenAIFamilyLLMProvider(LLMProvider):
                 entities=extract_entities_deterministic(user_message),
             )
 
+    def classify_turn(
+        self,
+        *,
+        system_prompt: str,
+        history: list[LLMMessage],
+        user_message: str,
+        context_summary: dict[str, Any],
+        active_flow: str | None = None,
+    ) -> TurnClassification | None:
+        from app.agent.intent import INTENT_DESCRIPTIONS, parse_agent_intent
+
+        menu = "\n".join(f"- {i.value}: {d}" for i, d in INTENT_DESCRIPTIONS.items())
+        prompt = (
+            "Classify the patient's latest message. Return JSON only: "
+            '{"intent": "<exactly one value from the list>", "entities": {"person_name": null|str, '
+            '"symptom_text": null|str, "doctor_name": null|str, "department_or_specialisation": '
+            'null|str, "consult_mode": null|"video"|"phone"|"in_person", "queue": null|"nursing"|'
+            '"pharmacy"|"lab"|"billing"|"front_desk"|"doctor", "message_body": null|str, '
+            '"preferred_date": null|"YYYY-MM-DD", "preferred_time": null|"HH:MM"}}.\n'
+            f"Allowed intents:\n{menu}\n"
+            "Rules: a hesitation or unfinished sentence is small_talk. A symptom or pain is "
+            "symptom_triage. Asking to diagnose, interpret or choose medicines is medical_concern. "
+            "Use general_guidance only when nothing else fits.\n"
+            + (f"The patient is in the middle of: {active_flow}.\n" if active_flow else "")
+            + f"Context: {json.dumps(context_summary, default=str)[:1500]}\n"
+            f"Message: {user_message}"
+        )
+        completion = self._call_with_timeout(
+            model=self._model,
+            messages=self._map_history(
+                system_prompt=system_prompt, history=history, user_prompt=prompt
+            ),
+            temperature=0.0,
+            response_format={"type": "json_object"},
+        )
+        raw = (completion.choices[0].message.content or "").strip()
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+        intent = parse_agent_intent(parsed.get("intent")) if isinstance(parsed, dict) else None
+        if intent is None:
+            return None
+        entities = parsed.get("entities")
+        clean = {k: v for k, v in (entities or {}).items() if v not in (None, "", [])}
+        return TurnClassification(intent=intent.value, entities=clean)
+
+    def answer_question(
+        self,
+        *,
+        system_prompt: str,
+        history: list[LLMMessage],
+        question: str,
+        knowledge_text: str,
+        language: str,
+        context_summary: dict[str, Any],
+    ) -> str | None:
+        grounding = (
+            "Approved hospital information (answer only from this, never invent facts):\n"
+            f"{knowledge_text[:12000]}\n\n"
+            if knowledge_text
+            else "No approved hospital information matched this question.\n\n"
+        )
+        prompt = (
+            f"{grounding}Patient said: {question}\n"
+            f"Reply in language code {language}, in one to three short spoken sentences, "
+            "ending with the next helpful step. If the information above does not contain the "
+            "answer, say so briefly and offer to message the front desk, or offer one of your "
+            "real abilities. Do not diagnose or give medical advice."
+        )
+        completion = self._call_with_timeout(
+            model=self._model,
+            messages=self._map_history(
+                system_prompt=system_prompt, history=history, user_prompt=prompt
+            ),
+            temperature=0.2,
+        )
+        return (completion.choices[0].message.content or "").strip() or None
+
     def generate_response(
         self,
         *,
@@ -116,13 +197,16 @@ class _OpenAIFamilyLLMProvider(LLMProvider):
         draft_reply: str,
     ) -> str:
         prompt = (
+            f"The patient's latest message: {user_message}\n"
             f"Target response language: {language}\n"
             f"Verified patient context (JSON): {json.dumps(context_summary, default=str)}\n"
             f"Verified backend tool outputs (JSON): {json.dumps(tool_results, default=str)}\n"
             f"Authoritative baseline summary: {draft_reply}\n\n"
-            "Write a clear, empathetic, concise response in the target language using ONLY the "
-            "facts from the verified context, tool outputs, and authoritative baseline summary. "
-            "Do NOT invent any dates, slots, doctor names, wait times, or queue numbers."
+            "Reply to the patient's latest message in one to three short spoken sentences in the "
+            "target language, using ONLY the facts from the verified context, tool outputs and "
+            "authoritative baseline summary, and keep every fact of the baseline summary. "
+            "Do NOT invent any dates, slots, doctor names, wait times, or queue numbers, and end "
+            "with the next helpful step."
         )
         completion = self._call_with_timeout(
             model=self._model,

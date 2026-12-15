@@ -1,6 +1,7 @@
+import hashlib
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -22,8 +23,86 @@ def resolve_knowledge_base_dir(custom_dir: Path | str | None = None) -> Path:
     return backend_root / target
 
 
+def _kb_files(root_dir: Path) -> list[Path]:
+    return sorted(
+        p for p in root_dir.rglob("*") if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS
+    )
+
+
 class KnowledgeIngestionService:
     """Document ingestion pipeline: extract -> chunk -> embed -> persist to pgvector."""
+
+    @staticmethod
+    def ingest_file(
+        db: Session,
+        file_path: Path,
+        *,
+        root_dir: Path,
+        provider: EmbeddingProvider,
+        force: bool = False,
+    ) -> int | None:
+        """Ingest one file (no commit). Returns chunks created, or None when skipped."""
+        extracted = extract_text_from_file(file_path, root_dir=root_dir)
+        existing = db.scalar(
+            select(KnowledgeDocument).where(KnowledgeDocument.source_key == extracted.source_key)
+        )
+        if existing is not None and existing.content_hash == extracted.content_hash and not force:
+            return None
+
+        if existing is not None:
+            db.delete(existing)
+            db.flush()
+
+        text_chunks = chunk_document_text(title=extracted.title, content=extracted.content)
+        if not text_chunks:
+            return None
+
+        vectors = provider.embed_documents([c.content for c in text_chunks])
+
+        doc = KnowledgeDocument(
+            source_key=extracted.source_key,
+            title=extracted.title,
+            category=extracted.category,
+            language=extracted.language,
+            source_path=extracted.source_path,
+            content_hash=extracted.content_hash,
+            is_approved_source=True,
+            metadata_json={"chunk_count": len(text_chunks), "topic": extracted.category},
+        )
+        db.add(doc)
+        db.flush()
+
+        for chunk_obj, vec in zip(text_chunks, vectors, strict=True):
+            db.add(
+                KnowledgeChunk(
+                    document_id=doc.id,
+                    chunk_index=chunk_obj.chunk_index,
+                    section_heading=chunk_obj.section_heading,
+                    content=chunk_obj.content,
+                    token_count=chunk_obj.token_count,
+                    embedding=vec,
+                    metadata_json={
+                        "source_key": extracted.source_key,
+                        "title": extracted.title,
+                        "category": extracted.category,
+                        "topic": extracted.category,
+                        "section_heading": chunk_obj.section_heading,
+                    },
+                )
+            )
+        return len(text_chunks)
+
+    @staticmethod
+    def remove_source(db: Session, source_key: str) -> bool:
+        """Delete one indexed document (no commit). Returns True if it existed."""
+        existing = db.scalar(
+            select(KnowledgeDocument).where(KnowledgeDocument.source_key == source_key)
+        )
+        if existing is None:
+            return False
+        db.delete(existing)
+        db.flush()
+        return True
 
     @staticmethod
     def ingest_directory(
@@ -44,78 +123,27 @@ class KnowledgeIngestionService:
                 chunks_created=0,
             )
 
-        files = sorted(
-            p
-            for p in root_dir.rglob("*")
-            if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS
-        )
-
+        files = _kb_files(root_dir)
         scanned = len(files)
         ingested = 0
         skipped = 0
         chunks_created = 0
 
         for file_path in files:
-            extracted = extract_text_from_file(file_path, root_dir=root_dir)
-            existing = db.scalar(
-                select(KnowledgeDocument).where(
-                    KnowledgeDocument.source_key == extracted.source_key
-                )
+            created = KnowledgeIngestionService.ingest_file(
+                db, file_path, root_dir=root_dir, provider=provider, force=force
             )
-            if (
-                existing is not None
-                and existing.content_hash == extracted.content_hash
-                and not force
-            ):
+            if created is None:
                 skipped += 1
-                continue
+            else:
+                chunks_created += created
+                ingested += 1
 
-            if existing is not None:
-                db.delete(existing)
-                db.flush()
-
-            text_chunks = chunk_document_text(
-                title=extracted.title,
-                content=extracted.content,
-            )
-            if not text_chunks:
-                skipped += 1
-                continue
-
-            vectors = provider.embed_documents([c.content for c in text_chunks])
-
-            doc = KnowledgeDocument(
-                source_key=extracted.source_key,
-                title=extracted.title,
-                category=extracted.category,
-                language=extracted.language,
-                source_path=extracted.source_path,
-                content_hash=extracted.content_hash,
-                is_approved_source=True,
-                metadata_json={"chunk_count": len(text_chunks)},
-            )
-            db.add(doc)
-            db.flush()
-
-            for chunk_obj, vec in zip(text_chunks, vectors, strict=True):
-                db.add(
-                    KnowledgeChunk(
-                        document_id=doc.id,
-                        chunk_index=chunk_obj.chunk_index,
-                        section_heading=chunk_obj.section_heading,
-                        content=chunk_obj.content,
-                        token_count=chunk_obj.token_count,
-                        embedding=vec,
-                        metadata_json={
-                            "source_key": extracted.source_key,
-                            "title": extracted.title,
-                            "category": extracted.category,
-                            "section_heading": chunk_obj.section_heading,
-                        },
-                    )
-                )
-            chunks_created += len(text_chunks)
-            ingested += 1
+        # Drop indexed documents whose source file no longer exists on disk.
+        on_disk = {p.relative_to(root_dir).as_posix() for p in files}
+        for doc in db.scalars(select(KnowledgeDocument)).all():
+            if doc.source_key not in on_disk:
+                db.delete(doc)
 
         db.commit()
         return IngestReportResponse(
@@ -131,9 +159,23 @@ class KnowledgeIngestionService:
         *,
         embedding_provider: EmbeddingProvider | None = None,
     ) -> IngestReportResponse | None:
-        doc_count = db.scalar(select(func.count(KnowledgeDocument.id))) or 0
-        if doc_count > 0:
-            return None
+        """Ingest when the index is empty or differs from the folder on disk (files or content)."""
+        indexed = dict(
+            db.execute(select(KnowledgeDocument.source_key, KnowledgeDocument.content_hash)).all()
+        )
+        if indexed:
+            root_dir = resolve_knowledge_base_dir()
+            # Compare content hashes too, so editing an existing file is re-indexed.
+            on_disk = (
+                {
+                    p.relative_to(root_dir).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                    for p in _kb_files(root_dir)
+                }
+                if root_dir.exists()
+                else indexed
+            )
+            if indexed == on_disk:
+                return None
         return KnowledgeIngestionService.ingest_directory(
             db, embedding_provider=embedding_provider, force=False
         )

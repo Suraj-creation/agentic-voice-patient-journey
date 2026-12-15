@@ -39,9 +39,7 @@ def list_notifications(
     db: Annotated[Session, Depends(get_db)],
     patient_id: Annotated[UUID | None, Query()] = None,
 ) -> list[NotificationRead]:
-    items = NotificationService.list_for_actor(
-        db, actor=current_user, patient_id=patient_id
-    )
+    items = NotificationService.list_for_actor(db, actor=current_user, patient_id=patient_id)
     return [NotificationRead.model_validate(n) for n in items]
 
 

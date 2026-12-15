@@ -51,8 +51,7 @@ class FollowUpService:
             follow_up_id=follow_up.id,
             notification_type=NotificationType.FOLLOW_UP_REMINDER,
             message=(
-                payload.notes
-                or f"Follow-up scheduled for {payload.scheduled_date.isoformat()}."
+                payload.notes or f"Follow-up scheduled for {payload.scheduled_date.isoformat()}."
             ),
             scheduled_at=reminder_at,
             deliver_immediately=False,

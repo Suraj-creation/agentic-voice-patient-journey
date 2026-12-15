@@ -14,18 +14,24 @@ from starlette.responses import Response
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, request_id_ctx
+from app.modules.admin.router import router as admin_router
 from app.modules.ai_assistant.router import router as assistant_router
 from app.modules.appointments.router import router as appointments_router
 from app.modules.auth.router import router as auth_router
+from app.modules.billing.router import router as billing_router
+from app.modules.care.router import router as care_router
 from app.modules.departments.router import router as departments_router
 from app.modules.discharge.router import router as discharge_router
 from app.modules.doctors.router import router as doctors_router
+from app.modules.documents.router import router as documents_router
 from app.modules.followups.router import router as followups_router
 from app.modules.health.router import router as health_router
 from app.modules.journeys.router import router as journeys_router
+from app.modules.lab.router import router as lab_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.notifications.scheduler import notification_poll_loop
 from app.modules.patients.router import router as patients_router
+from app.modules.pharmacy.router import router as pharmacy_router
 from app.modules.queue.router import router as queue_router
 from app.modules.rag.router import router as rag_router
 from app.modules.registrations.router import router as registrations_router
@@ -78,6 +84,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["Content-Disposition"],  # PDF filenames for cross-origin downloads
     )
 
     @app.middleware("http")
@@ -124,6 +131,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.include_router(notifications_router, prefix=api_prefix)
     app.include_router(assistant_router, prefix=api_prefix)
     app.include_router(rag_router, prefix=api_prefix)
+    app.include_router(admin_router, prefix=api_prefix)
+    app.include_router(care_router, prefix=api_prefix)
+    app.include_router(lab_router, prefix=api_prefix)
+    app.include_router(pharmacy_router, prefix=api_prefix)
+    app.include_router(billing_router, prefix=api_prefix)
+    app.include_router(documents_router, prefix=api_prefix)
 
     return app
 

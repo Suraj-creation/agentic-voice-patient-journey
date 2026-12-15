@@ -1,4 +1,10 @@
-# Architecture Overview (Phase 1 Foundation)
+# Architecture Overview
+
+The [production refactor specification](VOICE_COORDINATION_ARCHITECTURE.md) defines the target for one persistent patient conversation across hospital, clinician, laboratory, pharmacy, and billing workflows. Start with the [repository assessment](CURRENT_SYSTEM_ASSESSMENT.md), [journey and permission specification](PATIENT_JOURNEY_AND_ACCESS.md), and [implementation roadmap](superpowers/plans/2026-12-15-voice-coordination.md).
+
+## Historical Phase 1 baseline
+
+The scope below describes the original foundation. The current checkout ships later phases and supports a native Windows SQLite quick-start. The Docker Compose reference below records the original plan.
 
 This repository implements the initial foundation for an AI-powered **Patient Journey Management System** using a **modular monolithic architecture**.
 

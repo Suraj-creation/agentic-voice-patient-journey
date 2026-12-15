@@ -283,8 +283,7 @@ def test_all_13_entities_relationships_double_booking_and_schemas(db_session: Se
     assert VisitRead.model_validate(visit).status == VisitStatus.CHECKED_IN
     assert QueueEntryRead.model_validate(queue_entry).ticket_code == "CARDIO-001"
     assert (
-        DischargeRead.model_validate(discharge).approval_status
-        == DischargeApprovalStatus.APPROVED
+        DischargeRead.model_validate(discharge).approval_status == DischargeApprovalStatus.APPROVED
     )
     assert FollowUpRead.model_validate(follow_up).status == FollowUpStatus.SCHEDULED
     assert NotificationRead.model_validate(notification).delivery_status == DeliveryStatus.PENDING

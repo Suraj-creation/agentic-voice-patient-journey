@@ -2,6 +2,7 @@ from functools import lru_cache
 
 from app.agent.tool_registry import AgentToolRegistry
 from app.agent.tools.appointment_tools import build_appointment_tools
+from app.agent.tools.care_tools import build_care_tools
 from app.agent.tools.discharge_tools import build_discharge_tools
 from app.agent.tools.doctor_tools import build_doctor_tools
 from app.agent.tools.followup_tools import build_followup_tools
@@ -27,6 +28,7 @@ def build_default_tool_registry() -> AgentToolRegistry:
         build_followup_tools,
         build_notification_tools,
         build_knowledge_tools,
+        build_care_tools,
     ):
         registry.register_many(builder())
     return registry

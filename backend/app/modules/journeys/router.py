@@ -47,9 +47,7 @@ def get_current_journey(
     db: Annotated[Session, Depends(get_db)],
     patient_id: Annotated[UUID | None, Query()] = None,
 ) -> PatientJourneyRead:
-    journey = JourneyService.get_current_journey(
-        db, actor=current_user, patient_id=patient_id
-    )
+    journey = JourneyService.get_current_journey(db, actor=current_user, patient_id=patient_id)
     return PatientJourneyRead.model_validate(journey)
 
 
@@ -63,9 +61,7 @@ def get_journey_history(
     db: Annotated[Session, Depends(get_db)],
     patient_id: Annotated[UUID | None, Query()] = None,
 ) -> list[JourneyHistoryEntry]:
-    return JourneyService.get_journey_history(
-        db, actor=current_user, patient_id=patient_id
-    )
+    return JourneyService.get_journey_history(db, actor=current_user, patient_id=patient_id)
 
 
 @router.get("/{journey_id}", response_model=PatientJourneyRead, summary="Get journey by ID")
@@ -88,9 +84,7 @@ def get_journey_events(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> list[JourneyEventRead]:
-    events = JourneyService.list_events_for_actor(
-        db, journey_id=journey_id, actor=current_user
-    )
+    events = JourneyService.list_events_for_actor(db, journey_id=journey_id, actor=current_user)
     return [JourneyEventRead.model_validate(e) for e in events]
 
 

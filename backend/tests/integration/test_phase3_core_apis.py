@@ -11,9 +11,7 @@ def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _create_staff(
-    db_session: Session, *, email: str, full_name: str, role: UserRole
-) -> User:
+def _create_staff(db_session: Session, *, email: str, full_name: str, role: UserRole) -> User:
     user = User(
         email=email,
         password_hash=hash_password("StaffPass123!"),
@@ -34,9 +32,7 @@ def _login(client: TestClient, email: str, password: str, *, staff: bool = False
     return resp.json()["access_token"]
 
 
-def test_end_to_end_core_apis_rbac_and_concurrency(
-    client: TestClient, db_session: Session
-) -> None:
+def test_end_to_end_core_apis_rbac_and_concurrency(client: TestClient, db_session: Session) -> None:
     # Unauthenticated requests to protected endpoints fail with 401
     assert client.get("/api/v1/patients/me").status_code == 401
     assert client.get("/api/v1/departments").status_code == 401
@@ -214,14 +210,10 @@ def test_end_to_end_core_apis_rbac_and_concurrency(
         "/api/v1/journeys", headers=alice_h, json={"preferred_language": "hi"}
     ).json()
     assert journey["current_stage"] == "ENQUIRY"
-    assert (
-        client.get("/api/v1/journeys/current", headers=alice_h).json()["id"] == journey["id"]
-    )
+    assert client.get("/api/v1/journeys/current", headers=alice_h).json()["id"] == journey["id"]
     # Bob cannot spoof Alice's patient_id when creating a journey
     assert (
-        client.post(
-            "/api/v1/journeys", headers=bob_h, json={"patient_id": alice_id}
-        ).status_code
+        client.post("/api/v1/journeys", headers=bob_h, json={"patient_id": alice_id}).status_code
         == 403
     )
 
@@ -284,9 +276,7 @@ def test_end_to_end_core_apis_rbac_and_concurrency(
     )
     assert appt_b.status_code == 201
     assert (
-        client.post(
-            f"/api/v1/appointments/{appt_b.json()['id']}/cancel", headers=bob_h
-        ).status_code
+        client.post(f"/api/v1/appointments/{appt_b.json()['id']}/cancel", headers=bob_h).status_code
         == 200
     )
 
@@ -396,9 +386,7 @@ def test_end_to_end_core_apis_rbac_and_concurrency(
     )
     assert approved_dis.status_code == 200
     assert approved_dis.json()["approval_status"] == "approved"
-    assert (
-        client.get(f"/api/v1/discharge/visit/{visit_id}", headers=alice_h).status_code == 200
-    )
+    assert client.get(f"/api/v1/discharge/visit/{visit_id}", headers=alice_h).status_code == 200
     assert client.get("/api/v1/discharge", headers=alice_h).status_code == 403
     assert len(client.get("/api/v1/discharge", headers=doc_h).json()) == 1
 

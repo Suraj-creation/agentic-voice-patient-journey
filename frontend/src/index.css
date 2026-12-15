@@ -1,26 +1,288 @@
-@tailwind base;
+/* Tailwind preflight lives in a low layer so Astryx component styles win over it. */
+@layer tw-base, reset, astryx-base, astryx-theme;
+
+@import "@astryxdesign/theme-neutral/fonts.css";
+@import "tailwindcss/base.css" layer(tw-base);
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+@import "@astryxdesign/theme-neutral/theme.css";
+
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
+  /*
+   * Design tokens. One source of truth: Tailwind (tailwind.config.js), the shadcn-style
+   * HSL vars below, and the Astryx overrides further down all read these values.
+   * Light mode only. Every text/background pair used is WCAG AA.
+   */
   :root {
-    --background: 210 40% 98%;
-    --foreground: 222 47% 11%;
+    /* Brand: calm clinical teal */
+    --brand-50: #f0fdfa;
+    --brand-100: #ccfbf1;
+    --brand-200: #99f6e4;
+    --brand-300: #5eead4;
+    --brand-400: #2dd4bf;
+    --brand-500: #14b8a6;
+    --brand-600: #0d9488;
+    --brand-700: #0f766e;
+    --brand-800: #115e59;
+    --brand-900: #134e4a;
+    /* Warm accent: apricot, used sparingly for highlights */
+    --warm-50: #fff7ed;
+    --warm-100: #ffedd5;
+    --warm-200: #fed7aa;
+    --warm-400: #fb923c;
+    --warm-500: #f97316;
+    --warm-700: #c2410c;
+    /* Neutrals (teal-leaning) */
+    --ink: #10201f;
+    --ink-2: #3d4f50;
+    --ink-3: #566a6b;
+    --canvas: #f3f6f6;
+    --surface: #ffffff;
+    --surface-2: #f8fafa;
+    --line: #dfe7e7;
+    --line-strong: #c5d2d2;
+    --control-border: #7a8f90;
+    /* Semantic status: solid / soft background / border / text */
+    --success: #15803d;
+    --success-soft: #f0fdf4;
+    --success-line: #bbf7d0;
+    --success-ink: #166534;
+    --warning: #b45309;
+    --warning-soft: #fffbeb;
+    --warning-line: #fde68a;
+    --warning-ink: #92400e;
+    --danger: #b91c1c;
+    --danger-soft: #fef2f2;
+    --danger-line: #fecaca;
+    --danger-ink: #991b1b;
+    --info: #0369a1;
+    --info-soft: #f0f9ff;
+    --info-line: #bae6fd;
+    --info-ink: #075985;
+    /* Elevation: flat by default, soft lift for popovers and hover */
+    --elev-1: 0 1px 2px rgb(16 32 31 / 0.06);
+    --elev-2: 0 4px 12px rgb(16 32 31 / 0.08), 0 1px 3px rgb(16 32 31 / 0.06);
+    --elev-3: 0 12px 32px rgb(16 32 31 / 0.14), 0 2px 6px rgb(16 32 31 / 0.08);
+    /* Radii */
+    --radius: 0.75rem;
+    --radius-control: 0.5rem;
+    --radius-card: 0.75rem;
+    --radius-hero: 1.25rem;
+
+    /* shadcn-style HSL tokens consumed by Tailwind and src/components/ui */
+    --background: 180 14% 96%;
+    --foreground: 177 34% 9%;
     --card: 0 0% 100%;
-    --card-foreground: 222 47% 11%;
-    --primary: 199 89% 38%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 94%;
-    --secondary-foreground: 222 47% 11%;
-    --muted: 210 40% 94%;
-    --muted-foreground: 215 16% 47%;
-    --accent: 199 89% 94%;
-    --accent-foreground: 199 89% 25%;
-    --destructive: 0 84% 55%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214 32% 88%;
-    --input: 214 32% 88%;
-    --ring: 199 89% 38%;
-    --radius: 0.625rem;
+    --card-foreground: 177 34% 9%;
+    --primary: 175 77% 26%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 175 70% 96%;
+    --secondary-foreground: 175 70% 20%;
+    --muted: 180 18% 94%;
+    --muted-foreground: 183 12% 38%;
+    --accent: 175 70% 96%;
+    --accent-foreground: 175 70% 20%;
+    --destructive: 0 74% 42%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 180 14% 88%;
+    --input: 183 8% 52%;
+    --ring: 175 77% 26%;
   }
+
+  html {
+    background: var(--canvas);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+  ::selection {
+    background: var(--brand-200);
+    color: var(--ink);
+  }
+  :focus-visible {
+    outline: 2px solid var(--brand-700);
+    outline-offset: 2px;
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--brand-700);
+  }
+}
+
+/* Legacy alias still used by the assistant page. */
+:root {
+  --brand-accent: var(--brand-700);
+  --brand-accent-muted: var(--brand-100);
+  --brand-on-accent: #ffffff;
+}
+
+/* Astryx theme mapped onto the same tokens, so Astryx and Tailwind agree. */
+[data-astryx-theme] {
+  --color-accent: var(--brand-700);
+  --color-accent-muted: var(--brand-100);
+  --color-text-accent: var(--brand-700);
+  --color-icon-accent: var(--brand-700);
+  --color-on-accent: #ffffff;
+
+  --color-background-body: var(--canvas);
+  --color-background-surface: var(--surface);
+  --color-background-card: var(--surface);
+  --color-background-muted: #e9efef;
+  --color-border: var(--line);
+  --color-border-emphasized: var(--line-strong);
+  --color-border-control: var(--control-border);
+  --color-text-primary: var(--ink);
+  --color-text-secondary: var(--ink-2);
+
+  --color-success: var(--success);
+  --color-success-muted: #dcfce7;
+  --color-on-success-muted: var(--success-ink);
+  --color-error: var(--danger);
+  --color-error-muted: #fee2e2;
+  --color-on-error-muted: var(--danger-ink);
+  --color-warning: #f59e0b;
+  --color-warning-muted: #fef3c7;
+  --color-on-warning-muted: var(--warning-ink);
+  --color-info: var(--info);
+  --color-info-muted: #e0f2fe;
+  --color-on-info-muted: var(--info-ink);
+
+  --radius-element: var(--radius-control);
+  --radius-container: var(--radius-card);
+  --shadow-low: var(--elev-1);
+  --shadow-med: var(--elev-2);
+  --shadow-high: var(--elev-3);
+}
+
+/* Data tables: rules and alignment, no zebra; numbers right-aligned via .num. */
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+.data-table thead th {
+  background: var(--surface-2);
+  padding: 0.625rem 1rem;
+  text-align: left;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ink-3);
+  border-bottom: 1px solid var(--line-strong);
+  white-space: nowrap;
+}
+.data-table tbody td,
+.data-table tbody th {
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.data-table tbody tr:last-child td,
+.data-table tbody tr:last-child th {
+  border-bottom: 0;
+}
+.data-table tbody th {
+  text-align: left;
+  font-weight: 500;
+}
+.data-table tbody tr:hover td,
+.data-table tbody tr:hover th {
+  background: var(--surface-2);
+}
+.data-table .num,
+.data-table thead th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Skeleton: flat bar at the real size, no shimmer gradient. Pulse is opacity only. */
+.skeleton {
+  background: #e3ebeb;
+  border-radius: 0.5rem;
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+@keyframes skeleton-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+/* Live indicator dot */
+.live-dot {
+  position: relative;
+  display: inline-block;
+  height: 0.5rem;
+  width: 0.5rem;
+  border-radius: 9999px;
+  background: var(--success);
+}
+.live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--success);
+  animation: voice-ring 1.8s ease-out infinite;
+}
+
+/* Voice conversation indicator */
+.voice-orb {
+  position: relative;
+  display: inline-flex;
+  height: 2.5rem;
+  width: 2.5rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: var(--brand-accent);
+  color: var(--brand-on-accent);
+}
+.voice-orb[data-state="muted"] {
+  background: hsl(var(--muted-foreground));
+}
+.voice-orb[data-state="listening"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 2px solid var(--brand-accent);
+  animation: voice-ring 1.6s ease-out infinite;
+}
+.voice-orb[data-state="listening"][data-speaking-user="true"]::after {
+  animation-duration: 0.9s;
+}
+.voice-bars {
+  display: inline-flex;
+  height: 1.1rem;
+  align-items: center;
+  gap: 2px;
+}
+.voice-bars i {
+  display: block;
+  height: 100%;
+  width: 3px;
+  border-radius: 2px;
+  background: currentColor;
+  transform-origin: center;
+  animation: voice-bar 0.9s ease-in-out infinite;
+}
+.voice-bars i:nth-child(2) { animation-delay: 0.15s; }
+.voice-bars i:nth-child(3) { animation-delay: 0.3s; }
+.voice-bars i:nth-child(4) { animation-delay: 0.45s; }
+
+@keyframes voice-ring {
+  from { transform: scale(1); opacity: 0.7; }
+  to { transform: scale(1.6); opacity: 0; }
+}
+@keyframes voice-bar {
+  0%, 100% { transform: scaleY(0.3); }
+  50% { transform: scaleY(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
+  .live-dot::after { animation: none; opacity: 0; }
+  .voice-orb[data-state="listening"]::after { animation: none; opacity: 0.5; transform: scale(1.25); }
+  .voice-bars i { animation: none; transform: scaleY(0.7); }
 }

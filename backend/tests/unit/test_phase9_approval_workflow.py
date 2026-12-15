@@ -1,5 +1,6 @@
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,6 +25,10 @@ from app.modules.appointments.models import Appointment, AppointmentStatus
 from app.modules.auth.models import User, UserRole
 from app.modules.journeys.models import JourneyEvent
 from app.modules.registrations.models import Registration
+
+
+def _ist_hhmm(iso: str) -> str:
+    return datetime.fromisoformat(iso).astimezone(ZoneInfo("Asia/Kolkata")).strftime("%H:%M")
 
 
 def _setup_patient_and_doctor(client: TestClient, db_session: Session):
@@ -143,7 +148,7 @@ def test_conversational_reschedule_cancel_and_low_confidence_speech_guard(
     )
     appts = client.get("/api/v1/appointments", headers=env["alice_h"]).json()
     assert len(appts) == 1
-    assert "10:00:00" in appts[0]["scheduled_at"]
+    assert _ist_hhmm(appts[0]["scheduled_at"]) == "10:00"  # hospital local time
 
     # Conversational reschedule stages proposal without immediately modifying DB
     resched_stage = client.post(
@@ -173,7 +178,7 @@ def test_conversational_reschedule_cancel_and_low_confidence_speech_guard(
         if a["status"] == "confirmed"
     ]
     assert len(active_after) == 1
-    assert "11:00:00" in active_after[0]["scheduled_at"]
+    assert _ist_hhmm(active_after[0]["scheduled_at"]) == "11:00"
 
     # Conversational cancel -> decline keeps appointment active -> re-request + confirm cancels
     cancel_stage = client.post(
@@ -247,9 +252,7 @@ def test_approval_manager_registration_profile_expiry_and_audit_trail(
             payload_json=validated,
             status=ProposalStatus.PENDING,
             expires_at=(
-                utc_now() - timedelta(minutes=1)
-                if expired
-                else utc_now() + timedelta(minutes=15)
+                utc_now() - timedelta(minutes=1) if expired else utc_now() + timedelta(minutes=15)
             ),
         )
         db_session.add(prop)

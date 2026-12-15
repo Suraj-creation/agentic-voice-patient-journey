@@ -43,9 +43,7 @@ def _handle_get_patient_journey(
 
     try:
         journey = (
-            JourneyService.get_for_actor(
-                ctx.db, journey_id=target_journey_id, actor=ctx.actor
-            )
+            JourneyService.get_for_actor(ctx.db, journey_id=target_journey_id, actor=ctx.actor)
             if target_journey_id is not None
             else JourneyService.get_current_journey(
                 ctx.db, actor=ctx.actor, patient_id=args.patient_id

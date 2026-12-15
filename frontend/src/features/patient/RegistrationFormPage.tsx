@@ -1,19 +1,32 @@
-import { ClipboardCheck } from "lucide-react";
+import { ClipboardList } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 
 import { ApiError, api } from "@/api/client";
 import {
+  EmptyState,
   ErrorAlert,
   LoadingState,
   SuccessAlert,
 } from "@/components/common/FeedbackStates";
-import { Badge } from "@/components/ui/badge";
+import { Field } from "@/components/common/Field";
+import { PageHeader } from "@/components/common/PageHeader";
+import { SectionCard } from "@/components/common/SectionCard";
+import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { formatHospitalDateTimeShort } from "@/lib/hospitalTime";
 import type { PatientJourneyRead, RegistrationRead } from "@/types/api";
+
+const CONSENT_ERROR = "Please confirm your consent to continue.";
+
+function phoneProblem(value: string): string | null {
+  const v = value.trim();
+  if (!v) return "Enter a phone number we can reach in an emergency.";
+  if (!/^[+\d\s\-()]+$/.test(v)) return "Use digits only, with optional +, spaces or dashes.";
+  const digits = v.replace(/\D/g, "").length;
+  return digits < 7 || digits > 15 ? "Enter a valid phone number (7 to 15 digits)." : null;
+}
 
 export function RegistrationFormPage() {
   const [registrations, setRegistrations] = useState<RegistrationRead[]>([]);
@@ -21,9 +34,10 @@ export function RegistrationFormPage() {
   const [emergencyContactName, setEmergencyContactName] = useState("");
   const [emergencyContactPhone, setEmergencyContactPhone] = useState("");
   const [insuranceProvider, setInsuranceProvider] = useState("");
-  const [syntheticPolicyNo, setSyntheticPolicyNo] = useState("");
+  const [policyNo, setPolicyNo] = useState("");
   const [notes, setNotes] = useState("");
   const [consent, setConsent] = useState(false);
+  const [attempted, setAttempted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,6 +45,7 @@ export function RegistrationFormPage() {
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const [regs, curJ] = await Promise.all([
         api.registrations.list(),
@@ -49,14 +64,20 @@ export function RegistrationFormPage() {
     loadData();
   }, [loadData]);
 
+  const nameError = emergencyContactName.trim() ? null : "Enter your emergency contact's name.";
+  const phoneError = phoneProblem(emergencyContactPhone);
+  const consentError = consent ? null : CONSENT_ERROR;
+  const show = attempted;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!consent) {
-      setError("Please accept the synthetic data and hospital intake consent.");
+    setAttempted(true);
+    setSuccess(null);
+    if (nameError || phoneError || consentError) {
+      setError(null);
       return;
     }
     setError(null);
-    setSuccess(null);
     setSubmitting(true);
     try {
       await api.registrations.submit({
@@ -64,14 +85,15 @@ export function RegistrationFormPage() {
         submitted_info: {
           emergency_contact_name: emergencyContactName.trim(),
           emergency_contact_phone: emergencyContactPhone.trim(),
-          insurance_provider: insuranceProvider.trim() || "Self-Pay (Synthetic)",
-          synthetic_policy_number: syntheticPolicyNo.trim() || "SYN-POL-000",
+          insurance_provider: insuranceProvider.trim() || "Self-pay",
+          synthetic_policy_number: policyNo.trim(),
           notes: notes.trim(),
           consent_accepted: consent,
         },
       });
       setSuccess("Registration submitted for hospital staff verification.");
       setNotes("");
+      setAttempted(false);
       await loadData();
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Submission failed.");
@@ -84,138 +106,146 @@ export function RegistrationFormPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold text-slate-900">Patient Pre-Registration</h1>
-        <p className="text-xs text-muted-foreground">
-          Submit intake details (synthetic data only) ahead of your hospital arrival.
-        </p>
-      </div>
+      <PageHeader
+        title="Pre-registration"
+        description="Share a few details before you arrive so check-in is quick. Hospital staff will verify them."
+      />
 
-      <ErrorAlert message={error} />
+      {error && (
+        <div className="space-y-2">
+          <ErrorAlert message={error} />
+          {registrations.length === 0 && (
+            <Button size="sm" variant="outline" onClick={loadData}>
+              Retry
+            </Button>
+          )}
+        </div>
+      )}
       <SuccessAlert message={success} />
 
       <div className="grid gap-6 lg:grid-cols-12">
-        <Card className="lg:col-span-7">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <ClipboardCheck className="h-4 w-4 text-primary" /> Intake & Consent Form
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-3">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <Label htmlFor="em-name">Emergency Contact Name</Label>
-                  <Input
-                    id="em-name"
-                    required
-                    value={emergencyContactName}
-                    onChange={(e) => setEmergencyContactName(e.target.value)}
-                    placeholder="Jane Doe"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="em-phone">Emergency Contact Phone</Label>
-                  <Input
-                    id="em-phone"
-                    required
-                    value={emergencyContactPhone}
-                    onChange={(e) => setEmergencyContactPhone(e.target.value)}
-                    placeholder="+1-555-0199"
-                  />
-                </div>
-              </div>
+        <form onSubmit={handleSubmit} noValidate className="space-y-5 lg:col-span-7">
+          <SectionCard title="Emergency contact" description="Someone we can call if we cannot reach you.">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="em-name" label="Full name" required error={show ? nameError : null}>
+                <Input
+                  autoComplete="off"
+                  value={emergencyContactName}
+                  onChange={(e) => setEmergencyContactName(e.target.value)}
+                  placeholder="e.g. Anita Sharma"
+                />
+              </Field>
+              <Field id="em-phone" label="Phone number" required error={show ? phoneError : null}>
+                <Input
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="off"
+                  value={emergencyContactPhone}
+                  onChange={(e) => setEmergencyContactPhone(e.target.value)}
+                  placeholder="+91 98765 43210"
+                />
+              </Field>
+            </div>
+          </SectionCard>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <Label htmlFor="ins-prov">Synthetic Insurance Provider</Label>
-                  <Input
-                    id="ins-prov"
-                    value={insuranceProvider}
-                    onChange={(e) => setInsuranceProvider(e.target.value)}
-                    placeholder="Synthetic Health Care"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="ins-pol">Synthetic Policy Number</Label>
-                  <Input
-                    id="ins-pol"
-                    value={syntheticPolicyNo}
-                    onChange={(e) => setSyntheticPolicyNo(e.target.value)}
-                    placeholder="POL-0001"
-                  />
-                </div>
-              </div>
+          <SectionCard title="Insurance" description="Leave blank if you will be paying yourself.">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="ins-prov" label="Insurance provider" hint="Defaults to Self-pay.">
+                <Input
+                  value={insuranceProvider}
+                  onChange={(e) => setInsuranceProvider(e.target.value)}
+                  placeholder="Self-pay"
+                />
+              </Field>
+              <Field id="ins-pol" label="Policy number">
+                <Input
+                  value={policyNo}
+                  onChange={(e) => setPolicyNo(e.target.value)}
+                  placeholder="Optional"
+                />
+              </Field>
+            </div>
+          </SectionCard>
 
-              <div className="space-y-1">
-                <Label htmlFor="reg-notes">Arrival / Accessibility Notes (Optional)</Label>
+          <SectionCard title="Notes & consent">
+            <div className="space-y-4">
+              <Field
+                id="reg-notes"
+                label="Arrival or accessibility notes"
+                hint="For example language help or wheelchair access."
+              >
                 <Textarea
-                  id="reg-notes"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Language assistance or wheelchair access notes..."
+                  placeholder="Optional"
                 />
+              </Field>
+
+              <div>
+                <label
+                  htmlFor="reg-consent"
+                  className="flex cursor-pointer items-start gap-3 rounded-lg border border-line bg-surface-2 p-3.5 text-sm text-ink-2"
+                >
+                  <input
+                    id="reg-consent"
+                    type="checkbox"
+                    checked={consent}
+                    onChange={(e) => setConsent(e.target.checked)}
+                    aria-invalid={show && consentError ? true : undefined}
+                    aria-describedby={show && consentError ? "reg-consent-error" : undefined}
+                    className="mt-0.5 h-5 w-5 shrink-0"
+                  />
+                  <span>
+                    I confirm the details I entered are correct and consent to the hospital
+                    verifying them.
+                  </span>
+                </label>
+                {show && consentError && (
+                  <p id="reg-consent-error" role="alert" className="mt-1.5 text-caption text-danger-ink">
+                    {consentError}
+                  </p>
+                )}
               </div>
+            </div>
+          </SectionCard>
 
-              <label className="flex items-start gap-2 rounded-md border bg-slate-50 p-3 text-xs text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={consent}
-                  onChange={(e) => setConsent(e.target.checked)}
-                  className="mt-0.5"
-                />
-                <span>
-                  I confirm all entered details are synthetic test data and consent to hospital
-                  intake verification.
-                </span>
-              </label>
+          <Button type="submit" size="lg" disabled={submitting} className="w-full sm:w-auto">
+            {submitting ? "Submitting..." : "Submit Registration"}
+          </Button>
+        </form>
 
-              <Button type="submit" disabled={submitting}>
-                {submitting ? "Submitting..." : "Submit Registration"}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-
-        <Card className="lg:col-span-5">
-          <CardHeader>
-            <CardTitle className="text-base">Submitted Registrations</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3 text-xs">
-            {registrations.length === 0 ? (
-              <p className="text-muted-foreground">No registration submissions yet.</p>
-            ) : (
-              registrations.map((reg) => (
-                <div key={reg.id} className="space-y-1.5 rounded-md border p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-900">
-                      {new Date(reg.created_at).toLocaleString()}
-                    </span>
-                    <Badge
-                      variant={
-                        reg.verification_status === "verified"
-                          ? "success"
-                          : reg.verification_status === "rejected"
-                            ? "destructive"
-                            : "warning"
-                      }
-                    >
-                      {reg.verification_status}
-                    </Badge>
-                  </div>
-                  <div className="text-muted-foreground">
-                    Provider: {String(reg.submitted_info.insurance_provider || "N/A")}
-                  </div>
-                  {reg.rejection_reason && (
-                    <div className="rounded bg-red-50 p-2 text-red-700">
-                      Reason: {reg.rejection_reason}
-                    </div>
-                  )}
+        <aside className="space-y-3 lg:col-span-5" aria-labelledby="reg-history-heading">
+          <h2 id="reg-history-heading" className="text-heading text-ink">
+            Your submissions
+          </h2>
+          {registrations.length === 0 ? (
+            <EmptyState
+              icon={ClipboardList}
+              title="Nothing submitted yet"
+              description="Once you submit the form, its verification status will show up here."
+            />
+          ) : (
+            registrations.map((reg) => (
+              <article key={reg.id} className="space-y-2 rounded-xl border border-line bg-surface p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-ink">
+                    {formatHospitalDateTimeShort(reg.created_at)}
+                  </p>
+                  <StatusBadge status={reg.verification_status} />
                 </div>
-              ))
-            )}
-          </CardContent>
-        </Card>
+                <p className="text-sm text-ink-3">
+                  Insurance: {String(reg.submitted_info.insurance_provider || "Self-pay")}
+                </p>
+                {reg.rejection_reason && (
+                  <div className="rounded-lg border border-danger-line bg-danger-soft p-3 text-sm text-danger-ink">
+                    <span className="font-semibold">Reason: </span>
+                    {reg.rejection_reason}
+                  </div>
+                )}
+              </article>
+            ))
+          )}
+        </aside>
       </div>
     </div>
   );

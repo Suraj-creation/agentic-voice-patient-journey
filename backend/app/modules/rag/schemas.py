@@ -53,3 +53,34 @@ class IngestReportResponse(BaseModel):
     documents_ingested: int
     documents_skipped: int
     chunks_created: int
+
+
+class KnowledgeDocInfo(BaseModel):
+    filename: str
+    title: str
+    updated_at: datetime
+    chars: int
+
+
+class KnowledgeTopicInfo(BaseModel):
+    topic: str
+    title: str
+    documents: list[KnowledgeDocInfo]
+
+
+class KnowledgeTopicText(BaseModel):
+    """A whole topic concatenated for grounding, with the titles of the files it came from."""
+
+    topic: str
+    title: str
+    text: str
+    sources: list[str]
+
+
+class KnowledgeDocumentContent(KnowledgeDocInfo):
+    topic: str
+    markdown: str
+
+
+class KnowledgeDocumentWrite(BaseModel):
+    markdown: str = Field(min_length=1, max_length=200_000)

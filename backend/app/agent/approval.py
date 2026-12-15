@@ -26,6 +26,7 @@ from app.core.exceptions import (
 from app.db.base import utc_now
 from app.modules.ai_assistant.models import (
     AIActionProposal,
+    AIConversation,
     ProposalActionType,
     ProposalStatus,
 )
@@ -162,9 +163,7 @@ class ApprovalManager:
         )
 
     @staticmethod
-    def execute_proposal(
-        db: Session, *, proposal_id: UUID, actor: User
-    ) -> AIActionProposal:
+    def execute_proposal(db: Session, *, proposal_id: UUID, actor: User) -> AIActionProposal:
         """Execute a pending human-approved proposal through the controlled tool registry."""
         if actor.role != UserRole.PATIENT:
             raise ForbiddenError("Only authenticated patients can confirm patient actions.")
@@ -188,9 +187,7 @@ class ApprovalManager:
                 db, conversation_id=proposal.conversation_id, approval_status="expired"
             )
             db.commit()
-            raise ValidationDomainError(
-                "This action proposal has expired; please request again."
-            )
+            raise ValidationDomainError("This action proposal has expired; please request again.")
 
         if proposal.action_type not in _ACTION_TOOL_AND_SCHEMA:
             raise ValidationDomainError("Unsupported proposal action type.")
@@ -247,25 +244,27 @@ class ApprovalManager:
             metadata={"proposal_id": str(proposal.id), "tool": tool_name},
         )
         new_stage = (
-            "APPOINTMENT"
-            if proposal.action_type == ProposalActionType.BOOK_APPOINTMENT
-            else None
+            "APPOINTMENT" if proposal.action_type == ProposalActionType.BOOK_APPOINTMENT else None
         )
+        # The booking may have created the patient's journey: bind it to the conversation.
+        booked_journey = UUID(str(exec_data["journey_id"])) if exec_data.get("journey_id") else None
+        conv = db.get(AIConversation, proposal.conversation_id)
+        if booked_journey is not None and conv is not None and conv.journey_id is None:
+            conv.journey_id = booked_journey
         AgentMemoryStore.sync_proposal_resolution(
             db,
             conversation_id=proposal.conversation_id,
             approval_status="executed",
             last_successful_operation=tool_name,
             current_journey_stage=new_stage,
+            journey_id=booked_journey,
         )
         db.commit()
         db.refresh(proposal)
         return proposal
 
     @staticmethod
-    def reject_proposal(
-        db: Session, *, proposal_id: UUID, actor: User
-    ) -> AIActionProposal:
+    def reject_proposal(db: Session, *, proposal_id: UUID, actor: User) -> AIActionProposal:
         """Reject a pending human-in-the-loop proposal cleanly without executing writes."""
         if actor.role != UserRole.PATIENT:
             raise ForbiddenError("Only authenticated patients can reject patient actions.")

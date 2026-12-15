@@ -30,9 +30,7 @@ def test_security_auth_jwt_sqli_cors_and_rate_limiting(
     assert reg.status_code == 201
     token = reg.json()["access_token"]
 
-    stored_user = db_session.scalar(
-        select(User).where(User.email == "sec.patient@example.com")
-    )
+    stored_user = db_session.scalar(select(User).where(User.email == "sec.patient@example.com"))
     assert stored_user is not None
     assert stored_user.password_hash.startswith("$argon2id$")
     assert "password_hash" not in reg.json()["user"]

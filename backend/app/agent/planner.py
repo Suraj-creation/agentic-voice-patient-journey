@@ -72,11 +72,9 @@ class AgentPlanner:
         if not executed_tools:
             return False
         last = executed_tools[-1]
-        return (
-            last.get("tool_name") == tool_name
-            and json.dumps(last.get("arguments", {}), sort_keys=True, default=str)
-            == json.dumps(arguments, sort_keys=True, default=str)
-        )
+        return last.get("tool_name") == tool_name and json.dumps(
+            last.get("arguments", {}), sort_keys=True, default=str
+        ) == json.dumps(arguments, sort_keys=True, default=str)
 
     @staticmethod
     def plan_step(

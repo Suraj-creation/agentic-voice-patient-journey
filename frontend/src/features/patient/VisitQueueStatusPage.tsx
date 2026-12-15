@@ -1,4 +1,4 @@
-import { RefreshCw, Ticket, UserCheck } from "lucide-react";
+import { RefreshCw, UserCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, api } from "@/api/client";
@@ -8,9 +8,12 @@ import {
   LoadingState,
   SuccessAlert,
 } from "@/components/common/FeedbackStates";
-import { Badge } from "@/components/ui/badge";
+import { PageHeader } from "@/components/common/PageHeader";
+import { SectionCard } from "@/components/common/SectionCard";
+import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatDateOnly, formatHospitalDateTime } from "@/lib/hospitalTime";
+import { cn } from "@/lib/utils";
 import type {
   AppointmentRead,
   QueueBoardItemRead,
@@ -89,129 +92,130 @@ export function VisitQueueStatusPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Visit & Queue Status</h1>
-          <p className="text-xs text-muted-foreground">
-            Check in for confirmed appointments and monitor your live department queue ticket.
-          </p>
-        </div>
-        <Button size="sm" variant="outline" onClick={loadData} className="gap-1.5">
-          <RefreshCw className="h-3.5 w-3.5" /> Refresh
-        </Button>
-      </div>
+      <PageHeader
+        title="Visit & queue"
+        description="Check in for your appointment and follow your place in the department queue."
+        actions={
+          <Button variant="outline" onClick={loadData}>
+            <RefreshCw className="h-4 w-4" aria-hidden="true" /> Refresh
+          </Button>
+        }
+      />
 
-      <ErrorAlert message={error} />
+      {error && (
+        <div className="space-y-2">
+          <ErrorAlert message={error} />
+          <Button size="sm" variant="outline" onClick={loadData}>
+            Retry
+          </Button>
+        </div>
+      )}
       <SuccessAlert message={success} />
 
       {confirmedAppt && (
-        <Card className="border-primary/30 bg-primary/5">
-          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-xs">
-            <div>
-              <div className="font-semibold text-slate-900">
-                Confirmed Appointment Ready for Check-In
-              </div>
-              <div className="text-muted-foreground">
-                Scheduled: {new Date(confirmedAppt.scheduled_at).toLocaleString()}
-              </div>
-            </div>
-            <Button
-              size="sm"
-              disabled={checkingIn}
-              onClick={() => handleCheckIn(confirmedAppt)}
-              className="gap-1.5"
-            >
-              <UserCheck className="h-4 w-4" />
-              {checkingIn ? "Checking In..." : "Self Check-In"}
-            </Button>
-          </CardContent>
-        </Card>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50 p-4">
+          <div className="min-w-0">
+            <p className="text-heading text-ink">Your appointment is ready for check-in</p>
+            <p className="text-sm text-ink-2">
+              Scheduled for {formatHospitalDateTime(confirmedAppt.scheduled_at)}
+            </p>
+          </div>
+          <Button disabled={checkingIn} onClick={() => handleCheckIn(confirmedAppt)}>
+            <UserCheck className="h-4 w-4" aria-hidden="true" />
+            {checkingIn ? "Checking in..." : "Self Check-In"}
+          </Button>
+        </div>
       )}
 
       {queuePosition && (
-        <Card className="border-emerald-200 bg-emerald-50/60">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center justify-between text-sm">
-              <span className="flex items-center gap-2">
-                <Ticket className="h-4 w-4 text-primary" /> Active Queue Ticket
-              </span>
-              <Badge>{queuePosition.queue_entry.status}</Badge>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <section
+          aria-label="Your queue position"
+          className="rounded-xl border border-line bg-surface p-5 sm:p-6"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <div className="text-xl font-bold text-slate-900">
-                {queuePosition.queue_entry.ticket_code}
-              </div>
-              <div className="text-muted-foreground">
-                Queue Date: {queuePosition.queue_entry.queue_date}
-              </div>
+              <p className="text-sm font-medium text-ink-3">Your ticket</p>
+              <p className="text-display tabular-nums text-ink">{queuePosition.queue_entry.ticket_code}</p>
+              <p className="text-sm text-ink-3">
+                For {formatDateOnly(queuePosition.queue_entry.queue_date)}
+              </p>
             </div>
-            <div className="text-right">
-              <div className="text-sm font-semibold text-slate-900">
-                Patients ahead: {queuePosition.position_ahead} · Est. Wait: ~
-                {queuePosition.estimated_wait_minutes} min
-              </div>
-              <div className="text-[11px] text-amber-800">
-                {queuePosition.wait_time_disclaimer}
-              </div>
-              <div className="text-muted-foreground">Auto-refreshes every 10s</div>
+            <StatusBadge status={queuePosition.queue_entry.status} />
+          </div>
+
+          <dl className="mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line">
+            <div className="bg-surface px-4 py-3">
+              <dt className="text-sm font-medium text-ink-3">Patients ahead</dt>
+              <dd className="mt-1 text-stat tabular-nums text-ink">{queuePosition.position_ahead}</dd>
             </div>
-          </CardContent>
-        </Card>
+            <div className="bg-surface px-4 py-3">
+              <dt className="text-sm font-medium text-ink-3">Estimated wait</dt>
+              <dd className="mt-1 text-stat tabular-nums text-ink">
+                ~{queuePosition.estimated_wait_minutes} min
+                <span className="ml-1.5 text-caption font-normal text-ink-3">(estimate)</span>
+              </dd>
+            </div>
+          </dl>
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+            <p className="max-w-xl text-caption text-ink-3">{queuePosition.wait_time_disclaimer}</p>
+            <p className="flex items-center gap-2 text-caption text-ink-3" role="status">
+              <span className="live-dot" aria-hidden="true" />
+              Updates every 10 seconds
+            </p>
+          </div>
+        </section>
       )}
 
       {board.length > 0 && (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Department Queue Board (Anonymized)</CardTitle>
-          </CardHeader>
-          <CardContent className="grid gap-2 sm:grid-cols-3">
+        <SectionCard
+          title="Department queue"
+          description="Other patients are shown by ticket only, to protect their privacy."
+        >
+          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {board.map((item) => (
-              <div
+              <li
                 key={item.queue_id}
-                className={`rounded-md border p-3 text-xs ${
-                  item.is_mine ? "border-primary bg-accent" : "bg-white"
-                }`}
+                className={cn(
+                  "rounded-lg border p-3.5",
+                  item.is_mine ? "border-brand-700 bg-brand-50" : "border-line bg-surface"
+                )}
               >
-                <div className="flex items-center justify-between">
-                  <span className="font-bold">{item.ticket_code}</span>
-                  <Badge variant="outline">{item.status}</Badge>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-heading tabular-nums text-ink">{item.ticket_code}</span>
+                  <StatusBadge status={item.status} />
                 </div>
-                <div className="mt-1 text-muted-foreground">
-                  {item.is_mine ? "Your Ticket" : `Ahead: ${item.position_ahead}`} · Est. ~
-                  {item.estimated_wait_minutes} min (simulated)
-                </div>
-              </div>
+                <p className={cn("mt-1.5 text-sm", item.is_mine ? "font-semibold text-brand-800" : "text-ink-2")}>
+                  {item.is_mine ? "Your ticket" : `${item.position_ahead} ahead`}
+                </p>
+                <p className="text-sm text-ink-3">
+                  About {item.estimated_wait_minutes} min (estimate)
+                </p>
+              </li>
             ))}
-          </CardContent>
-        </Card>
+          </ul>
+        </SectionCard>
       )}
 
       {visits.length === 0 ? (
         <EmptyState
-          title="No Hospital Visits Recorded"
-          description="Check in on arrival or wait for front-desk check-in."
+          title="No hospital visits yet"
+          description="Check in here once your appointment is confirmed, or at the front desk when you arrive."
         />
       ) : (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Your Visits</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2 text-xs">
+        <SectionCard title="Your visits" flush>
+          <ul className="divide-y divide-line">
             {visits.map((v) => (
-              <div key={v.id} className="flex items-center justify-between rounded border p-3">
+              <li key={v.id} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5">
                 <div>
-                  <div className="font-semibold text-slate-900">
-                    Checked in: {new Date(v.check_in_at).toLocaleString()}
-                  </div>
-                  <div className="text-muted-foreground">Visit ID: {v.id}</div>
+                  <p className="text-sm font-semibold text-ink">Checked in</p>
+                  <p className="text-sm text-ink-3">{formatHospitalDateTime(v.check_in_at)}</p>
                 </div>
-                <Badge>{v.status}</Badge>
-              </div>
+                <StatusBadge status={v.status} />
+              </li>
             ))}
-          </CardContent>
-        </Card>
+          </ul>
+        </SectionCard>
       )}
     </div>
   );

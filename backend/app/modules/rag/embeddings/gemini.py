@@ -51,9 +51,7 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
                 ) from exc
             except Exception as exc:
                 logger.warning("Gemini embedding invocation failed: %s", type(exc).__name__)
-                raise ExternalServiceError(
-                    "Embedding service is temporarily unavailable."
-                ) from exc
+                raise ExternalServiceError("Embedding service is temporarily unavailable.") from exc
 
         embeddings = response.embeddings or []
         return [list(item.values or []) for item in embeddings]

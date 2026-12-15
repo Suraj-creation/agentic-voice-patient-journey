@@ -12,6 +12,8 @@ Copy-Item .env.example .env
 ```
 Ensure `.env` defines a strong `JWT_SECRET_KEY` (32+ characters). Never commit `.env` to Git.
 
+Voice mode requires a fresh patient opt-in through the assistant. The default mock STT cannot transcribe microphone recordings. For a speech pilot, approve a provider and its data flow, then configure `VOICE_PROVIDER` and the matching speech deployments or credentials. Increment `VOICE_CONSENT_REVISION` when the agreed notice or processing terms change for the same provider.
+
 ## 3. Database Setup
 
 ### Option A: Local SQLite Quick-Start (Active Default)

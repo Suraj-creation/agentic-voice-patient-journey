@@ -1,28 +1,13 @@
 from app.modules.ai_assistant.intent import AssistantIntent
+from app.modules.ai_assistant.prompt_layers import build_system_prompt
 
-SYSTEM_PROMPT = """You are the multilingual Patient Journey Assistant for a hospital.
-Strict rules you MUST obey:
-1. You NEVER diagnose medical conditions, interpret lab results, or prescribe medications.
-2. If a patient mentions medical symptoms, emergencies, diagnosis, or prescriptions,
-   politely refuse clinical advice and route them to hospital staff or emergency services.
-3. You NEVER invent appointment availability, doctor names, queue numbers, wait times,
-   personal records, or hospital policies. Only state facts and simulated queue wait estimates
-   present in verified backend tool outputs and retrieved knowledge base chunks.
-4. If retrieved knowledge base information is insufficient or absent, clearly state that you
-   do not have sufficient verified hospital policy information and direct the patient to staff.
-5. You NEVER translate or modify clinical discharge instructions unless a staff-approved
-   translation already exists in the backend. Automated translations are not clinically approved.
-6. You NEVER directly modify database records. Booking, cancelling, or rescheduling appointments
-   requires creating a proposal for explicit patient confirmation.
-7. Respond in the patient's selected or preferred language (English, Hindi, Kannada, or Bengali).
-"""
+SYSTEM_PROMPT = build_system_prompt()
 
 MEDICAL_SAFETY_RESPONSES: dict[str, str] = {
     "en": (
-        "I cannot provide medical diagnoses, symptom evaluations, or prescriptions. "
-        "Please contact our hospital nursing/clinical staff directly, or if you are experiencing "
-        "urgent symptoms such as chest pain or difficulty breathing, proceed immediately to the "
-        "Emergency Department or call your local emergency number."
+        "I cannot diagnose conditions, read results for you or suggest medicines, because that "
+        "needs a doctor. I can find you the right doctor, or send your question to your care team. "
+        "If it is urgent, call 112 or go to the Emergency department."
     ),
     "hi": (
         "मैं चिकित्सीय निदान या दवाओं की सलाह नहीं दे सकता। "
@@ -46,27 +31,39 @@ MEDICAL_SAFETY_RESPONSES: dict[str, str] = {
     ),
 }
 
-INSUFFICIENT_RAG_RESPONSES: dict[str, str] = {
-    "en": (
-        "I do not have sufficient verified hospital information in the knowledge base to answer "
-        "that question accurately. Please contact our hospital reception or clinical staff for "
-        "direct assistance."
-    ),
+EMERGENCY_RESPONSES: dict[str, str] = {
     "hi": (
-        "मेरे पास इस प्रश्न का सटीक उत्तर देने के लिए अस्पताल ज्ञान आधार में पर्याप्त सत्यापित जानकारी "
-        "उपलब्ध नहीं है। कृपया सहायता के लिए अस्पताल के रिसेप्शन या स्टाफ से संपर्क करें।"
+        "यह आपातकाल हो सकता है। कृपया अभी 112 या 108 पर कॉल करें, या सीधे हमारे आपातकालीन विभाग, "
+        "ब्लॉक A, ग्राउंड फ्लोर पर जाएं। अपॉइंटमेंट का इंतज़ार न करें।"
     ),
     "kn": (
-        "ಈ ಪ್ರಶ್ನೆಗೆ ನಿಖರವಾಗಿ ಉತ್ತರಿಸಲು ಆಸ್ಪತ್ರೆಯ ಜ್ಞಾನ ಕೋಶದಲ್ಲಿ ಸಾಕಷ್ಟು ಪರಿಶೀಲಿತ ಮಾಹಿತಿ ಲಭ್ಯವಿಲ್ಲ. "
-        "ನೇರ ಸಹಾಯಕ್ಕಾಗಿ ದಯವಿಟ್ಟು ಆಸ್ಪತ್ರೆಯ ರಿಸೆಪ್ಷನ್ ಅಥವಾ ಸಿಬ್ಬಂದಿಯನ್ನು ಸಂಪರ್ಕಿಸಿ."
+        "ಇದು ತುರ್ತು ಪರಿಸ್ಥಿತಿ ಆಗಿರಬಹುದು. ದಯವಿಟ್ಟು ಈಗಲೇ 112 ಅಥವಾ 108 ಗೆ ಕರೆ ಮಾಡಿ, ಅಥವಾ ನೇರವಾಗಿ "
+        "ಬ್ಲಾಕ್ A, ನೆಲ ಮಹಡಿಯಲ್ಲಿರುವ ತುರ್ತು ವಿಭಾಗಕ್ಕೆ ಬನ್ನಿ. ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್‌ಗಾಗಿ ಕಾಯಬೇಡಿ."
     ),
     "bn": (
-        "এই প্রশ্নের সঠিক উত্তর দেওয়ার জন্য হাসপাতালের জ্ঞানভাণ্ডারে পর্যাপ্ত যাচাইকৃত তথ্য নেই। "
-        "সরাসরি সহায়তার জন্য অনুগ্রহ করে হাসপাতালের রিসেপশন বা কর্মীদের সাথে যোগাযোগ করুন।"
+        "এটি জরুরি অবস্থা হতে পারে। অনুগ্রহ করে এখনই 112 বা 108 নম্বরে কল করুন, অথবা সরাসরি ব্লক A, "
+        "গ্রাউন্ড ফ্লোরের জরুরি বিভাগে যান। অ্যাপয়েন্টমেন্টের জন্য অপেক্ষা করবেন না।"
     ),
     "es": (
-        "No cuento con información verificada suficiente del hospital para responder esa consulta. "
-        "Por favor comuníquese con la recepción o el personal clínico del hospital."
+        "Esto podría ser una emergencia. Llame al 112 o al 108 ahora, o vaya directamente a "
+        "nuestro servicio de Urgencias, Bloque A, planta baja. No espere una cita."
+    ),
+}
+
+MISSING_INFO_RESPONSES: dict[str, str] = {
+    "en": (
+        "I do not have that detail in our hospital information. I can message the front desk to "
+        "find out for you. Would you like me to do that?"
+    ),
+    "hi": (
+        "यह जानकारी मेरे पास अस्पताल की जानकारी में नहीं है। मैं आपके लिए फ्रंट डेस्क को संदेश भेज सकता हूँ। "
+        "क्या मैं भेज दूँ?"
+    ),
+    "kn": ("ಈ ಮಾಹಿತಿ ನನ್ನ ಬಳಿ ಇಲ್ಲ. ನಿಮಗಾಗಿ ಫ್ರಂಟ್ ಡೆಸ್ಕ್‌ಗೆ ಸಂದೇಶ ಕಳುಹಿಸಬಹುದು. ಕಳುಹಿಸಲೇ?"),
+    "bn": ("এই তথ্য আমার কাছে নেই। আমি আপনার জন্য ফ্রন্ট ডেস্কে বার্তা পাঠাতে পারি। পাঠাব কি?"),
+    "es": (
+        "No tengo ese dato en la información del hospital. Puedo enviar un mensaje a recepción "
+        "para averiguarlo. ¿Quiere que lo haga?"
     ),
 }
 
@@ -79,5 +76,5 @@ def check_medical_safety_route(intent: AssistantIntent, language: str) -> str | 
 
 
 def get_insufficient_rag_message(language: str) -> str:
-    """Return a non-fabricating fallback directing the patient to hospital staff."""
-    return INSUFFICIENT_RAG_RESPONSES.get(language, INSUFFICIENT_RAG_RESPONSES["en"])
+    """Honest 'not in our information' reply that offers an actionable next step."""
+    return MISSING_INFO_RESPONSES.get(language, MISSING_INFO_RESPONSES["en"])

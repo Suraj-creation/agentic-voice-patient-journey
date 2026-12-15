@@ -165,6 +165,24 @@ def test_scenario_i_multilingual_voice_hindi_kannada_bengali_and_tts_endpoint(
         ).status_code
         == 403
     )
+    assert (
+        client.post(
+            "/api/v1/assistant/voice/synthesize",
+            headers=pat_h,
+            json={"text": "Hello"},
+        ).status_code
+        == 403
+    )
+    consent_url = "/api/v1/assistant/voice/consent"
+    notice = client.get(consent_url, headers=pat_h).json()
+    assert (
+        client.put(
+            consent_url,
+            headers=pat_h,
+            json={"notice_id": notice["notice_id"], "granted": True},
+        ).json()["granted"]
+        is True
+    )
     synth = client.post(
         "/api/v1/assistant/voice/synthesize",
         headers=pat_h,
@@ -226,7 +244,7 @@ def test_scenario_i_multilingual_voice_hindi_kannada_bengali_and_tts_endpoint(
     )
     assert v_kn.status_code == 201
     assert v_kn.json()["assistant_audio"]["language"] == "kn"
-    assert "Floor 2" in v_kn.json()["turn"]["assistant_message"]["content"]
+    assert "2nd floor" in v_kn.json()["turn"]["assistant_message"]["content"]
 
     # Bengali voice booking -> stages & confirms Dr. Rao at 10 AM on Dec 18
     v_bn = client.post(

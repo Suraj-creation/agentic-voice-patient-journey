@@ -48,9 +48,7 @@ class MarkNotificationReadOutput(BaseModel):
 def _handle_get_patient_notifications(
     ctx: ToolExecutionContext, args: GetPatientNotificationsInput
 ) -> GetPatientNotificationsOutput:
-    items = NotificationService.list_for_actor(
-        ctx.db, actor=ctx.actor, patient_id=args.patient_id
-    )
+    items = NotificationService.list_for_actor(ctx.db, actor=ctx.actor, patient_id=args.patient_id)
     if args.unread_only:
         items = [n for n in items if not n.is_read]
     mapped = [

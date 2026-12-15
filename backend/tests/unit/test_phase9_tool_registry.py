@@ -1,5 +1,6 @@
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import select
@@ -22,6 +23,8 @@ from app.modules.patients.schemas import PatientCreate
 from app.modules.patients.service import PatientService
 from app.modules.queue.schemas import QueueEntryCreate
 from app.modules.queue.service import QueueService
+
+IST = ZoneInfo("Asia/Kolkata")  # availability windows are hospital wall-clock times
 
 EXPECTED_TOOL_NAMES = {
     "search_doctors",
@@ -51,6 +54,19 @@ EXPECTED_TOOL_NAMES = {
     "mark_notification_read",
     "search_hospital_faq",
     "search_hospital_policies",
+    "get_hospital_knowledge",
+    # Phase 11 care coordination tools
+    "match_symptoms_to_doctors",
+    "lookup_doctor_profile",
+    "get_released_lab_results",
+    "get_my_prescriptions",
+    "get_my_invoices",
+    "get_unread_care_messages",
+    "mark_care_messages_read",
+    "list_my_care_tasks",
+    "create_care_task",
+    "reply_care_task",
+    "request_prescription_refill",
 }
 
 
@@ -208,7 +224,7 @@ def test_tool_registry_rbac_confirmation_and_cross_patient_isolation(
         )
 
     # Confirmation-required tools must fail closed without explicit_approval_granted=True.
-    slot_iso = datetime(2026, 12, 18, 11, 0, tzinfo=timezone.utc).isoformat()
+    slot_iso = datetime(2026, 12, 18, 11, 0, tzinfo=IST).isoformat()
     with pytest.raises(ForbiddenError):
         registry.execute(
             "confirm_appointment_booking",
@@ -277,7 +293,7 @@ def test_appointment_booking_lifecycle_idempotency_and_alternatives(
     )
     assert slots_res.data["count"] == 3
 
-    target_slot = datetime(2026, 12, 18, 11, 0, tzinfo=timezone.utc).isoformat()
+    target_slot = datetime(2026, 12, 18, 11, 0, tzinfo=IST).isoformat()
     pending_res = registry.execute(
         "create_pending_booking",
         raw_args={"doctor_id": doc_id, "scheduled_at": target_slot},
@@ -320,7 +336,7 @@ def test_appointment_booking_lifecycle_idempotency_and_alternatives(
     assert len(unavail_res.data["alternative_slots"]) == 2
 
     # Reschedule to 12:00 then cancel with explicit confirmation.
-    resched_slot = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc).isoformat()
+    resched_slot = datetime(2026, 12, 18, 12, 0, tzinfo=IST).isoformat()
     resched_res = registry.execute(
         "reschedule_appointment",
         raw_args={"appointment_id": appt_id, "new_scheduled_at": resched_slot},
@@ -365,7 +381,7 @@ def test_journey_registration_queue_discharge_followup_and_knowledge_tools(
     doctor_ctx = ToolExecutionContext(db=db_session, actor=env["doctor_user"])
 
     # Book an appointment first to initialize journey -> submit registration -> verify -> check-in.
-    slot_iso = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc).isoformat()
+    slot_iso = datetime(2026, 12, 18, 10, 0, tzinfo=IST).isoformat()
     book_res = registry.execute(
         "confirm_appointment_booking",
         raw_args={"doctor_id": str(env["doctor"].id), "scheduled_at": slot_iso},

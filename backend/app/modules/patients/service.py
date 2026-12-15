@@ -50,7 +50,22 @@ class PatientService:
         if actor.role == UserRole.PATIENT:
             existing = db.scalar(select(Patient).where(Patient.user_id == actor.id))
             if existing is not None:
-                raise ConflictError("A patient profile already exists for this account.")
+                # Sign-up creates a minimal profile; posting the full profile completes it.
+                for field in (
+                    "first_name",
+                    "last_name",
+                    "date_of_birth",
+                    "phone",
+                    "email",
+                    "preferred_language",
+                    "address",
+                ):
+                    value = getattr(payload, field)
+                    if value is not None:
+                        setattr(existing, field, value.strip() if isinstance(value, str) else value)
+                db.commit()
+                db.refresh(existing)
+                return existing
             linked_user_id: UUID | None = actor.id
             default_email = payload.email or actor.email
         elif actor.role in STAFF_ROLES:
@@ -59,9 +74,7 @@ class PatientService:
                 user = db.get(User, linked_user_id)
                 if user is None:
                     raise NotFoundError("Linked user account not found.")
-                existing_link = db.scalar(
-                    select(Patient).where(Patient.user_id == linked_user_id)
-                )
+                existing_link = db.scalar(select(Patient).where(Patient.user_id == linked_user_id))
                 if existing_link is not None:
                     raise ConflictError("That user account already has a patient profile.")
             default_email = payload.email

@@ -1,5 +1,7 @@
 # RAG & Multilingual Architecture (including AI4Bharat IndicTrans2 Investigation)
 
+This document describes the prototype retrieval pipeline. The [voice coordination specification](VOICE_COORDINATION_ARCHITECTURE.md#deep-retrieval) adds facility and audience scoping, source validity, hybrid ranking, and authorized access to structured patient and vendor data.
+
 ## 1. Retrieval-Augmented Generation (RAG) Architecture
 
 The Patient Journey Assistant grounds hospital policy and operational answers in an indexed PostgreSQL + `pgvector` knowledge base without introducing heavy external AI orchestration frameworks.

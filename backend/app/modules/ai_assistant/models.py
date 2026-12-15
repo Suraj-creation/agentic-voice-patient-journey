@@ -163,9 +163,7 @@ class AIActionProposal(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     summary: Mapped[str] = mapped_column(String(500), nullable=False)
-    payload_json: Mapped[dict[str, Any]] = mapped_column(
-        JSONType, default=dict, nullable=False
-    )
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     status: Mapped[ProposalStatus] = mapped_column(
         make_enum(ProposalStatus, name="ai_proposal_status_enum"),
         default=ProposalStatus.PENDING,

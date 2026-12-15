@@ -1,26 +1,28 @@
-import { CalendarPlus, Clock, MapPin, Stethoscope } from "lucide-react";
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { CalendarPlus, Clock, Search } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 
 import { ApiError, api } from "@/api/client";
-import { EmptyState, ErrorAlert, LoadingState } from "@/components/common/FeedbackStates";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { DoctorCard } from "@/components/common/DoctorCard";
+import { EmptyState, ErrorAlert, ListSkeleton } from "@/components/common/FeedbackStates";
+import { PageHeader } from "@/components/common/PageHeader";
+import { Button, ButtonLink } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import type { DepartmentRead, DoctorAvailabilityRead, DoctorRead } from "@/types/api";
 
-const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 export function DoctorDirectoryPage() {
   const [departments, setDepartments] = useState<DepartmentRead[]>([]);
   const [doctors, setDoctors] = useState<DoctorRead[]>([]);
   const [selectedDept, setSelectedDept] = useState("");
+  const [query, setQuery] = useState("");
   const [availabilityMap, setAvailabilityMap] = useState<Record<string, DoctorAvailabilityRead[]>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setLoading(true);
+    setError(null);
     Promise.all([
       api.departments.list(),
       api.doctors.list(selectedDept ? { departmentId: selectedDept } : undefined),
@@ -43,104 +45,108 @@ export function DoctorDirectoryPage() {
   };
 
   const deptMap = new Map(departments.map((d) => [d.id, d]));
+  const q = query.trim().toLowerCase();
+  const visible = useMemo(
+    () =>
+      doctors.filter((d) => {
+        if (!q) return true;
+        const hay = [d.full_name, d.specialisation, ...(d.conditions_treated ?? []), deptMap.get(d.department_id)?.name ?? ""]
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(q);
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [doctors, q, departments]
+  );
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Doctor Directory</h1>
-          <p className="text-xs text-muted-foreground">
-            Browse hospital departments, specialisations, and weekly clinic hours.
-          </p>
+    <div className="space-y-6">
+      <PageHeader
+        title="Doctors & departments"
+        description="Find the right specialist, see their clinic hours and book a slot."
+      />
+
+      <div className="space-y-3">
+        <div className="relative max-w-md">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" aria-hidden="true" />
+          <Input
+            type="search"
+            aria-label="Search doctors"
+            placeholder="Search by name, specialty or condition"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="pl-9"
+          />
         </div>
-        <select
-          aria-label="Filter by department"
-          value={selectedDept}
-          onChange={(e) => setSelectedDept(e.target.value)}
-          className="h-9 rounded-md border border-input bg-background px-3 text-xs"
-        >
-          <option value="">All Departments</option>
-          {departments.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.name} ({d.code})
-            </option>
+        <div role="group" aria-label="Filter by department" className="flex flex-wrap gap-2">
+          {[{ id: "", name: "All departments" }, ...departments].map((d) => (
+            <button
+              key={d.id || "all"}
+              type="button"
+              aria-pressed={selectedDept === d.id}
+              onClick={() => setSelectedDept(d.id)}
+              className={`h-9 cursor-pointer rounded-full border px-4 text-sm font-medium transition-colors ${
+                selectedDept === d.id
+                  ? "border-brand-700 bg-brand-700 text-white"
+                  : "border-line-strong bg-surface text-ink-2 hover:border-brand-300 hover:bg-brand-50"
+              }`}
+            >
+              {d.name}
+            </button>
           ))}
-        </select>
+        </div>
       </div>
 
       <ErrorAlert message={error} />
 
       {loading ? (
-        <LoadingState message="Loading doctors..." />
-      ) : doctors.length === 0 ? (
+        <ListSkeleton rows={4} label="Loading doctors" />
+      ) : visible.length === 0 ? (
         <EmptyState
-          title="No Doctors Found"
-          description="No active doctors match the selected department filter."
+          icon={Search}
+          title="No doctors found"
+          description="Try a different name or condition, or choose another department."
         />
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {doctors.map((doc) => {
-            const dept = deptMap.get(doc.department_id);
-            const windows = availabilityMap[doc.id];
-            return (
-              <Card key={doc.id}>
-                <CardHeader className="pb-2">
-                  <CardTitle className="flex items-center justify-between text-base">
-                    <span className="flex items-center gap-2">
-                      <Stethoscope className="h-4 w-4 text-primary" />
-                      {doc.full_name}
-                    </span>
-                    <Badge variant="outline">{doc.specialisation}</Badge>
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3 text-xs">
-                  <div className="flex items-center gap-2 text-muted-foreground">
-                    <MapPin className="h-3.5 w-3.5" />
-                    <span>
-                      {dept?.name || "Department"}
-                      {dept?.floor_location ? ` · ${dept.floor_location}` : ""}
-                    </span>
-                  </div>
-
-                  {windows ? (
-                    <div className="space-y-1 rounded-md bg-slate-50 p-2.5">
-                      <div className="font-semibold text-slate-800">Weekly Availability</div>
+        <>
+          <p className="text-sm text-ink-3" aria-live="polite">
+            {visible.length} {visible.length === 1 ? "doctor" : "doctors"}
+          </p>
+          <div className="grid gap-4 md:grid-cols-2">
+            {visible.map((doc) => {
+              const windows = availabilityMap[doc.id];
+              return (
+                <DoctorCard key={doc.id} doctor={doc} department={deptMap.get(doc.department_id)}>
+                  {windows && (
+                    <div className="w-full rounded-lg bg-surface-2 p-3 text-sm">
+                      <div className="mb-1 font-semibold text-ink">Weekly clinic hours</div>
                       {windows.length === 0 ? (
-                        <p className="text-muted-foreground">No clinic windows configured.</p>
+                        <p className="text-ink-3">No clinic hours have been set yet.</p>
                       ) : (
-                        windows.map((w) => (
-                          <div key={w.id} className="flex justify-between text-slate-700">
-                            <span>{WEEKDAYS[w.day_of_week] ?? `Day ${w.day_of_week}`}</span>
-                            <span>
-                              {w.start_time.slice(0, 5)} – {w.end_time.slice(0, 5)} (
-                              {w.slot_duration_minutes}m)
-                            </span>
-                          </div>
-                        ))
+                        <ul className="space-y-0.5">
+                          {windows.map((w) => (
+                            <li key={w.id} className="flex justify-between gap-3 text-ink-2">
+                              <span>{WEEKDAYS[w.day_of_week] ?? `Day ${w.day_of_week}`}</span>
+                              <span className="tabular-nums">
+                                {w.start_time.slice(0, 5)} – {w.end_time.slice(0, 5)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
                       )}
                     </div>
-                  ) : null}
-
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => loadAvailability(doc.id)}
-                      className="gap-1.5"
-                    >
-                      <Clock className="h-3.5 w-3.5" /> View Availability
-                    </Button>
-                    <Link to={`/patient/appointments/book?doctorId=${doc.id}`}>
-                      <Button size="sm" className="gap-1.5">
-                        <CalendarPlus className="h-3.5 w-3.5" /> Book Slot
-                      </Button>
-                    </Link>
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
+                  )}
+                  <Button size="sm" variant="outline" onClick={() => loadAvailability(doc.id)}>
+                    <Clock className="h-4 w-4" aria-hidden="true" /> View availability
+                  </Button>
+                  <ButtonLink size="sm" to={`/patient/appointments/book?doctorId=${doc.id}`}>
+                    <CalendarPlus className="h-4 w-4" aria-hidden="true" /> Book a slot
+                  </ButtonLink>
+                </DoctorCard>
+              );
+            })}
+          </div>
+        </>
       )}
     </div>
   );

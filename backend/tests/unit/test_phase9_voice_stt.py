@@ -155,10 +155,45 @@ def test_voice_endpoints_transcribe_clarify_low_confidence_and_rbac(
         json={"language": "en"},
     ).json()["id"]
 
-    # RBAC checks: staff & cross-patient voice requests rejected (403)
-    b64_hi = _encode_mock_speech(
-        {"transcript": "कार्डियोलॉजिस्ट डॉक्टर दिखाएं", "confidence": 0.94}
+    consent_url = "/api/v1/assistant/voice/consent"
+    assert client.get(consent_url).status_code == 401
+    assert client.get(consent_url, headers=admin_h).status_code == 403
+    notice = client.get(consent_url, headers=alice_h).json()
+    assert notice["granted"] is False
+    assert (
+        client.put(
+            consent_url, headers=alice_h, json={"notice_id": "0" * 64, "granted": True}
+        ).status_code
+        == 409
     )
+
+    # RBAC checks: staff & cross-patient voice requests rejected (403)
+    b64_hi = _encode_mock_speech({"transcript": "कार्डियोलॉजिस्ट डॉक्टर दिखाएं", "confidence": 0.94})
+    audio = {"audio_base64": b64_hi, "mime_type": "application/json"}
+    assert (
+        client.post("/api/v1/assistant/voice/transcribe", headers=alice_h, json=audio).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            f"/api/v1/assistant/conversations/{conv_id}/voice", headers=alice_h, json=audio
+        ).status_code
+        == 403
+    )
+    for headers in (alice_h, bob_h):
+        grant = client.put(
+            consent_url, headers=headers, json={"notice_id": notice["notice_id"], "granted": True}
+        )
+        assert grant.json()["granted"] is True
+    with monkeypatch.context() as changed_notice:
+        changed_notice.setattr(get_settings(), "VOICE_CONSENT_REVISION", "policy-v2")
+        assert client.get(consent_url, headers=alice_h).json()["granted"] is False
+        assert (
+            client.post(
+                "/api/v1/assistant/voice/transcribe", headers=alice_h, json=audio
+            ).status_code
+            == 403
+        )
     assert (
         client.post(
             "/api/v1/assistant/voice/transcribe",
@@ -230,6 +265,8 @@ def test_voice_endpoints_transcribe_clarify_low_confidence_and_rbac(
     )
     assert v_low.status_code == 201
     assert v_low.json()["voice_clarification_required"] is True
+    assert v_low.json()["turn"] is None
+    assert v_low.json()["clarification_message"]
     assert db_session.scalars(select(Appointment)).all() == []
 
     # High-confidence spoken confirmation executes booking safely
@@ -247,3 +284,19 @@ def test_voice_endpoints_transcribe_clarify_low_confidence_and_rbac(
     assert v_ok.status_code == 201
     assert v_ok.json()["voice_clarification_required"] is False
     assert len(db_session.scalars(select(Appointment)).all()) == 1
+
+    revoked = client.put(
+        consent_url, headers=alice_h, json={"notice_id": notice["notice_id"], "granted": False}
+    )
+    assert revoked.json()["granted"] is False
+    assert client.get(consent_url, headers=bob_h).json()["granted"] is True
+    assert (
+        client.post("/api/v1/assistant/voice/transcribe", headers=alice_h, json=audio).status_code
+        == 403
+    )
+    assert (
+        client.get(
+            f"/api/v1/assistant/conversations/{conv_id}/messages", headers=alice_h
+        ).status_code
+        == 200
+    )

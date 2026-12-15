@@ -1,5 +1,7 @@
 # Patient Journey State Machine Rules
 
+These rules describe the current episode state machine. The [longitudinal journey specification](PATIENT_JOURNEY_AND_ACCESS.md) defines how new department and partner tasks will run alongside these episode stages. Its clinician-only discharge approval is a target control.
+
 The Patient Journey State Management System is **authoritatively controlled by the FastAPI backend** (`app/modules/journeys/state_machine.py` and `JourneyService`) and persisted in PostgreSQL (`patient_journeys` and immutable `journey_events`). Neither the frontend nor any LLM may advance or mutate journey stages directly.
 
 ---

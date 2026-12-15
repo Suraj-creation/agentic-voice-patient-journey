@@ -66,6 +66,4 @@ class Visit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     discharge = relationship(
         "Discharge", back_populates="visit", uselist=False, cascade="all, delete-orphan"
     )
-    follow_ups = relationship(
-        "FollowUp", back_populates="visit", cascade="all, delete-orphan"
-    )
+    follow_ups = relationship("FollowUp", back_populates="visit", cascade="all, delete-orphan")

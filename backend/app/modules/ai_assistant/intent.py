@@ -69,17 +69,9 @@ def detect_intent_deterministic(text: str) -> AssistantIntent:
 
     # 1. Medical diagnosis, prescriptions, and clinical red-flag routing always take top priority
     medical_markers = (
-        "chest pain",
-        "shortness of breath",
-        "can't breathe",
-        "cannot breathe",
-        "severe pain",
-        "bleeding",
-        "emergency",
         "diagnose",
         "diagnosis",
         "prescribe",
-        "prescription",
         "what medicine",
         "which medication",
         "dosage",
@@ -270,5 +262,5 @@ def detect_intent_deterministic(text: str) -> AssistantIntent:
     if stripped in greetings:
         return AssistantIntent.GENERAL_GUIDANCE
 
-    # Any other informational question is routed through RAG knowledge retrieval
-    return AssistantIntent.HOSPITAL_FAQ
+    # Anything else is conversational guidance; it is never silently treated as a FAQ lookup.
+    return AssistantIntent.GENERAL_GUIDANCE

@@ -1,18 +1,27 @@
-import { CalendarPlus, Clock } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { CalendarCheck, CalendarX, Check, Stethoscope } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { ApiError, api } from "@/api/client";
+import { DoctorSummary } from "@/components/common/DoctorCard";
 import {
   EmptyState,
   ErrorAlert,
-  LoadingState,
+  ListSkeleton,
   SuccessAlert,
 } from "@/components/common/FeedbackStates";
+import { PageHeader } from "@/components/common/PageHeader";
+import { Field } from "@/components/common/Field";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import {
+  dateOnlyParts,
+  formatDateOnly,
+  formatHospitalDateTime,
+  formatHospitalTime,
+  hospitalToday,
+} from "@/lib/hospitalTime";
+import { cn } from "@/lib/utils";
 import type {
   AvailableSlotRead,
   DepartmentRead,
@@ -20,9 +29,18 @@ import type {
   PatientJourneyRead,
 } from "@/types/api";
 
-function defaultTomorrow(): string {
-  const d = new Date(Date.now() + 86400 * 1000);
-  return d.toISOString().slice(0, 10);
+const DAY_STRIP = 7;
+
+function StepHeading({ n, title, hint }: { n: number; title: string; hint?: string }) {
+  return (
+    <div className="mb-3 flex items-baseline gap-3">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-700 text-xs font-bold text-white" aria-hidden="true">
+        {n}
+      </span>
+      <h2 className="text-heading text-ink">{title}</h2>
+      {hint && <span className="text-sm text-ink-3">{hint}</span>}
+    </div>
+  );
 }
 
 export function BookAppointmentPage() {
@@ -33,25 +51,32 @@ export function BookAppointmentPage() {
   const [doctors, setDoctors] = useState<DoctorRead[]>([]);
   const [departmentId, setDepartmentId] = useState("");
   const [doctorId, setDoctorId] = useState(searchParams.get("doctorId") || "");
-  const [targetDate, setTargetDate] = useState(defaultTomorrow());
+  const [targetDate, setTargetDate] = useState(hospitalToday(1));
   const [reason, setReason] = useState("");
   const [slots, setSlots] = useState<AvailableSlotRead[]>([]);
+  const [selected, setSelected] = useState<AvailableSlotRead | null>(null);
   const [journey, setJourney] = useState<PatientJourneyRead | null>(null);
+  const [loadingMeta, setLoadingMeta] = useState(true);
   const [loadingSlots, setLoadingSlots] = useState(false);
-  const [bookingSlot, setBookingSlot] = useState<string | null>(null);
+  const [booking, setBooking] = useState(false);
+  const [booked, setBooked] = useState(false);
+  const summaryRef = useRef<HTMLElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([
-      api.departments.list(),
-      api.doctors.list(),
-      api.journeys.current().catch(() => null),
-    ]).then(([depts, docs, curJourney]) => {
-      setDepartments(depts);
-      setDoctors(docs);
-      setJourney(curJourney);
-    });
+    Promise.all([api.departments.list(), api.doctors.list(), api.journeys.current().catch(() => null)])
+      .then(([depts, docs, curJourney]) => {
+        setDepartments(depts);
+        setDoctors(docs);
+        setJourney(curJourney);
+        // A doctor chosen elsewhere (directory link) also selects their department.
+        const pre = docs.find((d) => d.id === searchParams.get("doctorId"));
+        if (pre) setDepartmentId(pre.department_id);
+      })
+      .catch((err) => setError(err instanceof ApiError ? err.detail : "Could not load doctors."))
+      .finally(() => setLoadingMeta(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const loadSlots = useCallback(async () => {
@@ -65,6 +90,9 @@ export function BookAppointmentPage() {
         departmentId: departmentId || undefined,
       });
       setSlots(result);
+      setSelected((cur) =>
+        cur && result.some((s) => s.doctor_id === cur.doctor_id && s.scheduled_at === cur.scheduled_at) ? cur : null
+      );
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Could not load available slots.");
     } finally {
@@ -73,14 +101,14 @@ export function BookAppointmentPage() {
   }, [targetDate, doctorId, departmentId]);
 
   useEffect(() => {
-    loadSlots();
+    void loadSlots();
   }, [loadSlots]);
 
-  const handleBook = async (slot: AvailableSlotRead) => {
+  const handleBook = async () => {
+    if (!selected) return;
     setError(null);
     setSuccess(null);
-    const slotKey = `${slot.doctor_id}-${slot.scheduled_at}`;
-    setBookingSlot(slotKey);
+    setBooking(true);
     try {
       let activeJourney = journey;
       if (!activeJourney) {
@@ -88,146 +116,257 @@ export function BookAppointmentPage() {
         setJourney(activeJourney);
       }
       await api.appointments.book({
-        doctor_id: slot.doctor_id,
+        doctor_id: selected.doctor_id,
         journey_id: activeJourney.id,
-        scheduled_at: slot.scheduled_at,
-        duration_minutes: slot.duration_minutes,
+        scheduled_at: selected.scheduled_at,
+        duration_minutes: selected.duration_minutes,
         reason_for_visit: reason.trim() || undefined,
       });
+      setBooked(true);
       setSuccess(
-        `Appointment confirmed with ${slot.doctor_name} at ${new Date(slot.scheduled_at).toLocaleString()}.`
+        `Appointment confirmed with ${selected.doctor_name} on ${formatHospitalDateTime(selected.scheduled_at)}.`
       );
+      setSelected(null);
       await loadSlots();
-      setTimeout(() => navigate("/patient/appointments"), 1200);
+      setTimeout(() => navigate("/patient/appointments"), 1400);
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Booking failed.");
     } finally {
-      setBookingSlot(null);
+      setBooking(false);
     }
   };
 
-  const deptMap = new Map(departments.map((d) => [d.id, d]));
+  const deptMap = useMemo(() => new Map(departments.map((d) => [d.id, d])), [departments]);
+  const visibleDoctors = doctors.filter((d) => !departmentId || d.department_id === departmentId);
+  const selectedDoctor = doctors.find((d) => d.id === selected?.doctor_id);
+  const days = Array.from({ length: DAY_STRIP }, (_, i) => hospitalToday(i));
+
+  const slotsByDoctor = useMemo(() => {
+    const map = new Map<string, { name: string; items: AvailableSlotRead[] }>();
+    for (const s of slots) {
+      const entry = map.get(s.doctor_id) ?? { name: s.doctor_name, items: [] };
+      entry.items.push(s);
+      map.set(s.doctor_id, entry);
+    }
+    return [...map.entries()];
+  }, [slots]);
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-bold text-slate-900">Book an Appointment</h1>
-        <p className="text-xs text-muted-foreground">
-          Select a department, doctor, and date to view real-time available slots.
-        </p>
-      </div>
+    <div className="space-y-8">
+      <PageHeader
+        title="Book an appointment"
+        description="Choose a department and doctor, pick a day, then select a time."
+      />
 
       <ErrorAlert message={error} />
       <SuccessAlert message={success} />
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-sm">
-            <CalendarPlus className="h-4 w-4 text-primary" /> Search Available Slots
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="space-y-1">
-            <Label htmlFor="book-dept">Department</Label>
-            <select
-              id="book-dept"
-              value={departmentId}
-              onChange={(e) => {
-                setDepartmentId(e.target.value);
-                setDoctorId("");
-              }}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-            >
-              <option value="">All Departments</option>
-              {departments.map((d) => (
-                <option key={d.id} value={d.id}>
+      <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start">
+        <div className="space-y-8">
+          <section aria-labelledby="step-dept">
+            <StepHeading n={1} title="Department" />
+            <div id="step-dept" role="group" aria-label="Department" className="flex flex-wrap gap-2">
+              {[{ id: "", name: "All departments" }, ...departments].map((d) => (
+                <button
+                  key={d.id || "all"}
+                  type="button"
+                  aria-pressed={departmentId === d.id}
+                  onClick={() => {
+                    setDepartmentId(d.id);
+                    setDoctorId("");
+                  }}
+                  className={cn(
+                    "h-10 cursor-pointer rounded-full border px-4 text-sm font-medium transition-colors",
+                    departmentId === d.id
+                      ? "border-brand-700 bg-brand-700 text-white"
+                      : "border-line-strong bg-surface text-ink-2 hover:border-brand-300 hover:bg-brand-50"
+                  )}
+                >
                   {d.name}
-                </option>
+                </button>
               ))}
-            </select>
-          </div>
+            </div>
+          </section>
 
-          <div className="space-y-1">
-            <Label htmlFor="book-doctor">Doctor</Label>
-            <select
-              id="book-doctor"
-              value={doctorId}
-              onChange={(e) => setDoctorId(e.target.value)}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-            >
-              <option value="">All Doctors</option>
-              {doctors
-                .filter((d) => !departmentId || d.department_id === departmentId)
-                .map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.full_name}
-                  </option>
-                ))}
-            </select>
-          </div>
-
-          <div className="space-y-1">
-            <Label htmlFor="book-date">Date</Label>
-            <Input
-              id="book-date"
-              type="date"
-              value={targetDate}
-              onChange={(e) => setTargetDate(e.target.value)}
-            />
-          </div>
-
-          <div className="space-y-1">
-            <Label htmlFor="book-reason">Reason for Visit</Label>
-            <Input
-              id="book-reason"
-              placeholder="e.g., Routine checkup"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-            />
-          </div>
-        </CardContent>
-      </Card>
-
-      {loadingSlots ? (
-        <LoadingState message="Checking available slots..." />
-      ) : slots.length === 0 ? (
-        <EmptyState
-          title="No Open Slots Found"
-          description="Try another date, doctor, or department."
-        />
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {slots.map((slot) => {
-            const key = `${slot.doctor_id}-${slot.scheduled_at}`;
-            const dept = deptMap.get(slot.department_id);
-            return (
-              <Card key={key}>
-                <CardContent className="flex items-center justify-between gap-3 p-4 text-xs">
-                  <div className="space-y-1">
-                    <div className="font-semibold text-slate-900">{slot.doctor_name}</div>
-                    <div className="text-muted-foreground">{dept?.name || "Department"}</div>
-                    <div className="flex items-center gap-1 font-medium text-primary">
-                      <Clock className="h-3.5 w-3.5" />
-                      {new Date(slot.scheduled_at).toLocaleTimeString([], {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}{" "}
-                      ({slot.duration_minutes} min)
-                    </div>
-                  </div>
-                  <Button
-                    size="sm"
-                    disabled={bookingSlot === key}
-                    onClick={() => handleBook(slot)}
+          <section aria-labelledby="step-doctor">
+            <StepHeading n={2} title="Doctor" hint="Optional: leave on any to see every free time." />
+            {loadingMeta ? (
+              <ListSkeleton rows={2} label="Loading doctors" />
+            ) : (
+              <div id="step-doctor" role="group" aria-label="Doctor" className="grid gap-3 md:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
+                <button
+                  type="button"
+                  aria-pressed={doctorId === ""}
+                  onClick={() => setDoctorId("")}
+                  className={cn(
+                    "flex min-h-[5.5rem] cursor-pointer items-center gap-3 rounded-xl border p-4 text-left transition-colors",
+                    doctorId === ""
+                      ? "border-brand-700 bg-brand-50 ring-1 ring-brand-700"
+                      : "border-line bg-surface hover:border-brand-300"
+                  )}
+                >
+                  <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-brand-100 text-brand-800">
+                    <Stethoscope className="h-6 w-6" aria-hidden="true" />
+                  </span>
+                  <span>
+                    <span className="block font-semibold text-ink">Any available doctor</span>
+                    <span className="block text-sm text-ink-3">Show the earliest times</span>
+                  </span>
+                </button>
+                {visibleDoctors.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    aria-pressed={doctorId === d.id}
+                    onClick={() => setDoctorId(d.id)}
+                    className={cn(
+                      "cursor-pointer rounded-xl border p-4 text-left transition-colors",
+                      doctorId === d.id
+                        ? "border-brand-700 bg-brand-50 ring-1 ring-brand-700"
+                        : "border-line bg-surface hover:border-brand-300"
+                    )}
                   >
-                    {bookingSlot === key ? "Booking..." : "Book"}
-                  </Button>
-                </CardContent>
-              </Card>
-            );
-          })}
+                    <DoctorSummary doctor={d} department={deptMap.get(d.department_id)} compact />
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section aria-labelledby="step-date">
+            <StepHeading n={3} title="Day" />
+            <div id="step-date" role="group" aria-label="Day" className="flex flex-wrap items-end gap-2">
+              {days.map((d) => {
+                const p = dateOnlyParts(d);
+                const on = targetDate === d;
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    aria-pressed={on}
+                    aria-label={formatDateOnly(d)}
+                    onClick={() => setTargetDate(d)}
+                    className={cn(
+                      "flex h-16 w-14 cursor-pointer flex-col items-center justify-center rounded-xl border text-center transition-colors",
+                      on
+                        ? "border-brand-700 bg-brand-700 text-white"
+                        : "border-line-strong bg-surface text-ink-2 hover:border-brand-300 hover:bg-brand-50"
+                    )}
+                  >
+                    <span className="text-xs font-medium">{p.weekday}</span>
+                    <span className="text-lg font-semibold leading-tight">{p.day}</span>
+                    <span className="text-[11px] leading-none">{p.month}</span>
+                  </button>
+                );
+              })}
+              <Field id="book-date" label="Another date" className="w-44">
+                <Input
+                  type="date"
+                  min={hospitalToday()}
+                  value={targetDate}
+                  onChange={(e) => e.target.value && setTargetDate(e.target.value)}
+                />
+              </Field>
+            </div>
+          </section>
+
+          <section aria-labelledby="step-time">
+            <StepHeading n={4} title="Time" hint={formatDateOnly(targetDate)} />
+            <div id="step-time">
+              {loadingSlots ? (
+                <ListSkeleton rows={2} label="Checking available times" />
+              ) : slots.length === 0 ? (
+                <EmptyState
+                  icon={CalendarX}
+                  title="No open times on this day"
+                  description="Try another day, or choose a different doctor or department."
+                />
+              ) : (
+                <div className="space-y-5">
+                  {slotsByDoctor.map(([id, group]) => (
+                    <div key={id}>
+                      {slotsByDoctor.length > 1 && (
+                        <div className="mb-2 text-sm font-semibold text-ink-2">{group.name}</div>
+                      )}
+                      <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5" aria-label={`Times with ${group.name}`}>
+                        {group.items.map((s) => {
+                          const on = selected?.doctor_id === s.doctor_id && selected.scheduled_at === s.scheduled_at;
+                          return (
+                            <li key={`${s.doctor_id}-${s.scheduled_at}`}>
+                              <button
+                                type="button"
+                                aria-pressed={on}
+                                onClick={() => {
+                                  setSelected(s);
+                                  // Below xl the summary sits under the times: bring it into view.
+                                  if (!window.matchMedia?.("(min-width: 1280px)").matches) {
+                                    setTimeout(() => summaryRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" }), 50);
+                                  }
+                                }}
+                                className={cn(
+                                  "h-11 w-full cursor-pointer rounded-lg border text-sm font-semibold tabular-nums transition-colors",
+                                  on
+                                    ? "border-brand-700 bg-brand-700 text-white"
+                                    : "border-line-strong bg-surface text-ink hover:border-brand-500 hover:bg-brand-50"
+                                )}
+                              >
+                                {formatHospitalTime(s.scheduled_at)}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
         </div>
-      )}
+
+        <aside
+          ref={summaryRef}
+          aria-label="Booking summary"
+          className="rounded-xl border border-line bg-surface p-5 xl:sticky xl:top-6"
+        >
+          <h2 className="text-heading text-ink">Your appointment</h2>
+          {selected ? (
+            <div className="mt-4 space-y-4">
+              {selectedDoctor ? (
+                <DoctorSummary doctor={selectedDoctor} department={deptMap.get(selectedDoctor.department_id)} compact />
+              ) : (
+                <div className="font-semibold text-ink">{selected.doctor_name}</div>
+              )}
+              <dl className="space-y-1 rounded-lg bg-brand-50 p-3 text-sm">
+                <div className="flex justify-between gap-3">
+                  <dt className="text-ink-3">When</dt>
+                  <dd className="text-right font-semibold text-ink">{formatHospitalDateTime(selected.scheduled_at)}</dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-ink-3">Length</dt>
+                  <dd className="font-semibold text-ink">{selected.duration_minutes} min</dd>
+                </div>
+              </dl>
+              <Field id="book-reason" label="Reason for visit" hint="Optional. Helps the doctor prepare.">
+                <Input
+                  placeholder="For example, routine checkup"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                />
+              </Field>
+              <Button size="lg" className="w-full" disabled={booking || booked} onClick={() => void handleBook()}>
+                <Check className="h-4 w-4" aria-hidden="true" />
+                {booking ? "Booking..." : "Confirm booking"}
+              </Button>
+            </div>
+          ) : (
+            <p className="mt-3 flex items-start gap-2 text-sm text-ink-3">
+              <CalendarCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand-700" aria-hidden="true" />
+              Pick a time to see your booking summary here.
+            </p>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }

@@ -151,28 +151,27 @@ def test_agent_registration_checkin_profile_and_notifications(
     assert "verified by staff" in blocked_checkin.json()["assistant_message"]["content"].lower()
     assert blocked_checkin.json()["assistant_message"]["action_proposal"] is None
 
-    # 3. Stage SUBMIT_REGISTRATION proposal and confirm verbally -> pending registration in DB.
-    reg_stage = client.post(
-        f"/api/v1/assistant/conversations/{conv_id}/messages",
-        headers=p_h,
-        json={
-            "content": "Please submit my hospital registration with ID: PASS-9981",
-            "language": "en",
-        },
-    )
-    assert reg_stage.status_code == 201
-    reg_prop = reg_stage.json()["assistant_message"]["action_proposal"]
-    assert reg_prop is not None
-    assert reg_prop["action_type"] == "SUBMIT_REGISTRATION"
-    assert reg_prop["status"] == "pending"
+    # 3. Voice-style registration: slot-fill, read back, explicit yes AND the patient's own
+    #    consent statement, then submit through the registration tool.
+    def say(text: str) -> dict:
+        res = client.post(
+            f"/api/v1/assistant/conversations/{conv_id}/messages",
+            headers=p_h,
+            json={"content": text, "language": "en"},
+        )
+        assert res.status_code == 201
+        return res.json()["assistant_message"]
 
-    reg_confirm = client.post(
-        f"/api/v1/assistant/conversations/{conv_id}/messages",
-        headers=p_h,
-        json={"content": "Confirm", "language": "en"},
-    )
-    assert reg_confirm.status_code == 201
-    assert "submitted" in reg_confirm.json()["assistant_message"]["content"].lower()
+    reg_stage = say("Please submit my hospital registration with ID: PASS-9981")
+    assert reg_stage["action_proposal"] is None  # conversational flow, no consent shortcut
+    assert "emergency" in reg_stage["content"].lower()
+    say("Ravi Kumar")
+    say("9876543210")
+    readback = say("self pay")
+    assert "I consent" in readback["content"]
+    assert client.get("/api/v1/registrations", headers=p_h).json() == []
+    reg_confirm = say("Yes, I consent")
+    assert "submitted" in reg_confirm["content"].lower()
 
     regs = client.get("/api/v1/registrations", headers=p_h).json()
     assert len(regs) == 1

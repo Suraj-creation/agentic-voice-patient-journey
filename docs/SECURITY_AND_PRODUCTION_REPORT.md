@@ -1,5 +1,7 @@
 # Security Review, Clinical Boundaries & Known Limitations Report
 
+The [clinical safety specification](VOICE_COORDINATION_ARCHITECTURE.md#safety-boundaries-and-production-review) and [access matrix](PATIENT_JOURNEY_AND_ACCESS.md#permission-matrix) define rollout requirements. The verification matrix below describes the existing prototype baseline and does not represent production approval.
+
 ## 1. Security Control Verification Matrix
 
 | Area | Implemented Control | Verification Status |

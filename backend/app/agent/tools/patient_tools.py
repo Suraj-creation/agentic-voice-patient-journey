@@ -38,6 +38,8 @@ class GetPatientProfileOutput(BaseModel):
 
 class UpdatePatientProfileInput(BaseModel):
     patient_id: UUID | None = None
+    first_name: str | None = Field(default=None, min_length=1, max_length=100)
+    last_name: str | None = Field(default=None, min_length=1, max_length=100)
     phone: str | None = Field(default=None, max_length=32)
     preferred_language: str | None = Field(default=None, min_length=2, max_length=10)
     address: str | None = Field(default=None, max_length=500)
@@ -77,6 +79,10 @@ def _handle_update_patient_profile(
     ctx: ToolExecutionContext, args: UpdatePatientProfileInput
 ) -> UpdatePatientProfileOutput:
     update_fields: dict[str, str] = {}
+    if args.first_name is not None:
+        update_fields["first_name"] = args.first_name
+    if args.last_name is not None:
+        update_fields["last_name"] = args.last_name
     if args.phone is not None:
         update_fields["phone"] = args.phone
     if args.preferred_language is not None:
@@ -114,7 +120,7 @@ def build_patient_tools() -> list[RegisteredTool]:
             name="update_patient_profile",
             category="patient",
             description=(
-                "Update phone, preferred language, or address after explicit confirmation."
+                "Update name, phone, preferred language, or address after explicit confirmation."
             ),
             activity_label="Updating patient profile...",
             input_schema=UpdatePatientProfileInput,

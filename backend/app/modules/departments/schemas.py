@@ -10,6 +10,8 @@ class DepartmentCreate(BaseModel):
     description: str | None = Field(default=None, max_length=500)
     floor_location: str | None = Field(default=None, max_length=100)
     is_active: bool = True
+    symptom_keywords: list[str] = Field(default_factory=list)
+    is_opd: bool = True
 
 
 class DepartmentRead(DepartmentCreate):

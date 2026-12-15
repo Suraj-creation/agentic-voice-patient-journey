@@ -7,12 +7,13 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     String,
+    Text,
     Time,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.db.base import Base, JSONType, TimestampMixin, UUIDPrimaryKeyMixin
 from app.modules.departments.models import Department  # noqa: F401
 
 
@@ -21,9 +22,7 @@ class Doctor(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     __tablename__ = "doctors"
 
-    doctor_code: Mapped[str] = mapped_column(
-        String(32), unique=True, index=True, nullable=False
-    )
+    doctor_code: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),
         unique=True,
@@ -38,6 +37,14 @@ class Doctor(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     full_name: Mapped[str] = mapped_column(String(150), nullable=False)
     specialisation: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
+    qualifications: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    bio: Mapped[str | None] = mapped_column(Text, nullable=True)
+    years_experience: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    languages: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    conditions_treated: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    consultation_modes: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    consultation_fee: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    room: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
     user = relationship("User", back_populates="doctor_profile")
     department = relationship("Department", back_populates="doctors")

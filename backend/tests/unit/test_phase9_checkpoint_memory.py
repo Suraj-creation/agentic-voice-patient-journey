@@ -182,9 +182,7 @@ def test_persistent_agent_state_interrupt_resume_rbac_and_proposal_sync(
     )
 
     # Alice inspects her saved execution state and verifies LangGraph checkpoints exist
-    state_resp = client.get(
-        f"/api/v1/assistant/conversations/{conv_id}/state", headers=alice_h
-    )
+    state_resp = client.get(f"/api/v1/assistant/conversations/{conv_id}/state", headers=alice_h)
     assert state_resp.status_code == 200
     state_data = state_resp.json()
     assert state_data["current_intent"] == "book_appointment"
@@ -221,9 +219,7 @@ def test_persistent_agent_state_interrupt_resume_rbac_and_proposal_sync(
     assert confirm_resp.status_code == 200
 
     db_row = db_session.scalar(
-        select(AgentExecutionState).where(
-            AgentExecutionState.conversation_id == UUID(conv_id)
-        )
+        select(AgentExecutionState).where(AgentExecutionState.conversation_id == UUID(conv_id))
     )
     assert db_row is not None
     assert db_row.approval_status == "executed"

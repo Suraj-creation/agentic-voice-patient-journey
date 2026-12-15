@@ -1,3 +1,4 @@
+import re
 from typing import Any
 from uuid import UUID
 
@@ -95,8 +96,11 @@ def _handle_search_doctors(
         active_only=True,
     )
     if args.doctor_name:
-        name_q = args.doctor_name.strip().lower()
-        doctors = [doc for doc in doctors if name_q in doc.full_name.lower()]
+        # "Dr. Rao" must match "Dr. Ananya Rao": every spoken name part has to appear.
+        spoken = re.findall(r"[^\W\d_]+", args.doctor_name.lower())
+        parts = [t for t in spoken if t not in {"dr", "doctor"}]
+        if parts:
+            doctors = [d for d in doctors if all(t in d.full_name.lower() for t in parts)]
 
     items = [
         DoctorSummaryItem(

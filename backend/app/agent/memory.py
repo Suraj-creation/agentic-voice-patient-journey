@@ -28,6 +28,11 @@ _PERSISTED_ENTITY_KEYS = (
     "_doctor_id",
     "_doctor_name",
     "_department_id",
+    "time_window",
+    "_offered_doctors",
+    "_offered_slots",
+    "_flow",
+    "_announced_msgs",
 )
 
 
@@ -239,9 +244,7 @@ class SQLAlchemyCheckpointSaver(BaseCheckpointSaver[str]):
             keys = [k for k in self._staged if k[0] == str(thread_id)]
             for k in keys:
                 self._staged.pop(k, None)
-        self.db.execute(
-            delete(AgentCheckpoint).where(AgentCheckpoint.thread_id == str(thread_id))
-        )
+        self.db.execute(delete(AgentCheckpoint).where(AgentCheckpoint.thread_id == str(thread_id)))
         self.db.flush()
 
     def _staged_to_tuple(self, entry: dict[str, Any]) -> CheckpointTuple:
@@ -368,6 +371,14 @@ class AgentMemoryStore:
         return recovered
 
     @staticmethod
+    def extract_carried_entities(state_row: AgentExecutionState | None) -> dict[str, Any]:
+        """Care-flow state and announced-message ids survive across turns and intents."""
+        if state_row is None:
+            return {}
+        raw = state_row.extracted_entities_json or {}
+        return {k: raw[k] for k in ("_flow", "_announced_msgs") if raw.get(k) is not None}
+
+    @staticmethod
     def save_state(
         db: Session,
         *,
@@ -434,6 +445,7 @@ class AgentMemoryStore:
         approval_status: str,
         last_successful_operation: str | None = None,
         current_journey_stage: str | None = None,
+        journey_id: UUID | None = None,
     ) -> None:
         """Keep persistent agent state aligned when UI confirm/reject endpoints execute."""
         row = db.scalar(
@@ -451,4 +463,6 @@ class AgentMemoryStore:
             row.last_successful_operation = last_successful_operation
         if current_journey_stage is not None:
             row.current_journey_stage = current_journey_stage
+        if journey_id is not None:
+            row.journey_id = journey_id
         db.flush()

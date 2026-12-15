@@ -174,7 +174,7 @@ def test_scenario_a_c_g_available_multiturn_confirm_and_idempotency(
         llm_provider=provider,
         reference_now=ref_ist,
     )
-    assert "which doctor" in r1.content.lower()
+    assert "what is the visit for" in r1.content.lower()
 
     # Scenario C Turn 2: Patient names doctor -> agent resolves Dr. Sharma & asks date/time
     _c, _u2, r2 = AssistantOrchestrator.send_message(
@@ -197,8 +197,8 @@ def test_scenario_a_c_g_available_multiturn_confirm_and_idempotency(
         llm_provider=provider,
         reference_now=ref_ist,
     )
-    assert "Dr. Sharma is available" in r3.content
-    assert "11:00:00" in r3.content
+    assert "Dr. Sharma is available on Friday, 18 December at 11:00 AM" in r3.content
+    assert "yes, book it" in r3.content.lower()
     assert r3.action_proposal is not None
     assert r3.action_proposal.status == ProposalStatus.PENDING
     assert db_session.scalars(select(Appointment)).all() == []
@@ -227,7 +227,10 @@ def test_scenario_a_c_g_available_multiturn_confirm_and_idempotency(
     assert "confirmed" in r4.content.lower()
     appts = db_session.scalars(select(Appointment)).all()
     assert len(appts) == 1
-    assert appts[0].scheduled_at.hour == 11
+    # 11:00 IST is stored as a real UTC instant (05:30Z).
+    assert appts[0].scheduled_at.replace(tzinfo=timezone.utc) == datetime(
+        2026, 12, 18, 5, 30, tzinfo=timezone.utc
+    )
 
     # Scenario G: Repeating confirmation text never creates a second appointment
     _c, _u5, r5 = AssistantOrchestrator.send_message(
@@ -255,7 +258,7 @@ def test_scenario_b_d_e_f_unavailable_change_decline_and_race_recovery(
         actor=env["patient_user_b"],
         payload=AppointmentCreate(
             doctor_id=env["dr_sharma"].id,
-            scheduled_at=datetime(2026, 12, 18, 11, 0, tzinfo=timezone.utc),
+            scheduled_at=datetime(2026, 12, 18, 11, 0, tzinfo=ZoneInfo("Asia/Kolkata")),
         ),
     )
 
@@ -286,7 +289,7 @@ def test_scenario_b_d_e_f_unavailable_change_decline_and_race_recovery(
         reference_now=ref_ist,
     )
     assert r2.action_proposal is not None
-    assert "10:00:00" in r2.content
+    assert "10:00 AM" in r2.content
 
     # Scenario D: Patient changes mind to Dr. Rao at 12 PM -> expires old & stages new proposal
     _c, _u3, r3 = AssistantOrchestrator.send_message(
@@ -330,7 +333,7 @@ def test_scenario_b_d_e_f_unavailable_change_decline_and_race_recovery(
         actor=env["patient_user_b"],
         payload=AppointmentCreate(
             doctor_id=env["dr_sharma"].id,
-            scheduled_at=datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc),
+            scheduled_at=datetime(2026, 12, 18, 12, 0, tzinfo=ZoneInfo("Asia/Kolkata")),
         ),
     )
 
@@ -344,6 +347,6 @@ def test_scenario_b_d_e_f_unavailable_change_decline_and_race_recovery(
     )
     err_lower = r6.content.lower()
     assert "already has an active booking" in err_lower or "no longer available" in err_lower
-    assert "2026-12-18 10:00" in r6.content
+    assert "10:00 AM" in r6.content
     assert db_session.get(AIActionProposal, r5.action_proposal.id).status == ProposalStatus.FAILED
     assert AppointmentService.list_for_actor(db_session, actor=env["patient_user_a"]) == []

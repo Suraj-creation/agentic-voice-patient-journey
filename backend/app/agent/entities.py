@@ -57,6 +57,42 @@ SPECIALITY_KEYWORDS: dict[str, str] = {
     "pediatrician": "Pediatrics",
 }
 
+WEEKDAYS = {
+    "monday": 0,
+    "tuesday": 1,
+    "wednesday": 2,
+    "thursday": 3,
+    "friday": 4,
+    "saturday": 5,
+    "sunday": 6,
+}
+WEEKDAY_RE = re.compile(
+    r"\b(?:(next|this|coming)\s+)?(" + "|".join(WEEKDAYS) + r")\b", re.IGNORECASE
+)
+ORDINALS = {
+    "first": 1,
+    "1st": 1,
+    "second": 2,
+    "2nd": 2,
+    "third": 3,
+    "3rd": 3,
+    "fourth": 4,
+    "4th": 4,
+    "fifth": 5,
+    "5th": 5,
+    "sixth": 6,
+    "6th": 6,
+}
+# "the first slot", "second one", "first available" - or a bare "first" / "the second".
+ORDINAL_RE = re.compile(
+    r"\b(" + "|".join(ORDINALS) + r")\s+(?:slot|one|option|time|available|doctor)\b",
+    re.IGNORECASE,
+)
+BARE_ORDINAL_RE = re.compile(
+    r"^\s*(?:the\s+)?(" + "|".join(ORDINALS) + r")\s*[.!]?\s*$",
+    re.IGNORECASE,
+)
+EARLIEST_RE = re.compile(r"\b(earliest|soonest|any time|anytime)\b", re.IGNORECASE)
 ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 DAY_MONTH_RE = re.compile(
     r"\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)(?:\s*,?\s*(\d{4}))?\b",
@@ -75,6 +111,12 @@ DOCTOR_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 
+_NOT_A_NAME_START = {
+    "who", "that", "which", "whom", "whose", "to", "about", "please", "and", "or", "but",
+    "can", "could", "should", "would", "has", "have", "had", "does", "do", "did", "are",
+    "said", "says", "told", "if", "so", "near", "in", "of", "from", "me", "my", "the", "a",
+}  # fmt: skip
+
 # Stopwords that commonly follow "Dr." in English phrases like "Dr. is available"
 _DOCTOR_STOPWORDS = {
     "is",
@@ -88,6 +130,50 @@ _DOCTOR_STOPWORDS = {
     "for",
     "with",
     "next",
+    "online",
+    "video",
+    "phone",
+    "please",
+    "about",
+    "regarding",
+    "now",
+    "again",
+    "tonight",
+    "consult",
+    "consultation",
+    "appointment",
+    "call",
+    "and",
+    "or",
+    "the",
+    "if",
+    "can",
+    "to",
+    "later",
+    "soon",
+    "by",
+    "via",
+    "over",
+    "from",
+    "in",
+    "of",
+    "my",
+    "that",
+    "who",
+    "what",
+    "which",
+    "how",
+    "when",
+    "why",
+    "so",
+    "sit",
+    "sits",
+    "located",
+    "room",
+    "work",
+    "works",
+    "sees",
+    "see",
     *MONTH_MAP.keys(),
 }
 
@@ -141,7 +227,8 @@ def resolve_booking_entities(
     now_local = reference_now.astimezone(tz) if reference_now else datetime.now(tz)
     today_local = now_local.date()
 
-    clean = text.strip()
+    # Speech transcripts often say "2 p.m." / "10 a.m."
+    clean = re.sub(r"\b([ap])\.m\.?", r"\1m", text.strip(), flags=re.IGNORECASE)
     lower = clean.lower()
     lang = detect_language(clean)
 
@@ -188,10 +275,7 @@ def resolve_booking_entities(
         except ValueError:
             resolved_date = None
     if resolved_date is None and (
-        "day after tomorrow" in lower
-        or "परसों" in clean
-        or "ನಾಡಿದ್ದು" in clean
-        or "পরশু" in clean
+        "day after tomorrow" in lower or "परसों" in clean or "ನಾಡಿದ್ದು" in clean or "পরশু" in clean
     ):
         resolved_date = today_local + timedelta(days=2)
     elif resolved_date is None and (
@@ -203,13 +287,16 @@ def resolve_booking_entities(
     ):
         resolved_date = today_local + timedelta(days=1)
     elif resolved_date is None and (
-        "today" in lower
-        or "hoy" in lower
-        or "आज" in clean
-        or "ಇಂದು" in clean
-        or "আজ" in clean
+        "today" in lower or "hoy" in lower or "आज" in clean or "ಇಂದು" in clean or "আজ" in clean
     ):
         resolved_date = today_local
+
+    if resolved_date is None and (wd := WEEKDAY_RE.search(clean)):
+        target_wd = WEEKDAYS[wd.group(2).lower()]
+        ahead = (target_wd - today_local.weekday()) % 7
+        if ahead == 0 and (wd.group(1) or "").lower() != "this":
+            ahead = 7  # naming today's weekday means a week from now; "today" says today
+        resolved_date = today_local + timedelta(days=ahead)
 
     resolved_time: str | None = None
     time_window: tuple[str, str] | None = None
@@ -237,9 +324,15 @@ def resolve_booking_entities(
     slot_m = SLOT_NUM_RE.search(clean)
     if slot_m:
         slot_index = int(slot_m.group(1))
+    elif ord_m := (ORDINAL_RE.search(clean) or BARE_ORDINAL_RE.search(clean)):
+        slot_index = ORDINALS[ord_m.group(1).lower()]
+    elif EARLIEST_RE.search(clean):
+        slot_index = 1
 
     doctor_name: str | None = None
     doc_m = DOCTOR_NAME_RE.search(clean)
+    if doc_m and doc_m.group(1).split()[0].lower() in _NOT_A_NAME_START:
+        doc_m = None  # "a doctor who treats...", "doctor to see me": no name follows
     if doc_m:
         tokens = [t for t in doc_m.group(1).split() if t.lower() not in _DOCTOR_STOPWORDS]
         # Strip trailing prepositions if captured as second token (e.g., "Dr. Sharma on")

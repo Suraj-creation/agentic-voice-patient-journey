@@ -48,6 +48,7 @@ from app.modules.ai_assistant.voice.base import (
     SpeechTranscriptionResult,
     TextToSpeechProvider,
 )
+from app.modules.ai_assistant.voice.consent import get_voice_consent, require_voice_consent
 from app.modules.ai_assistant.voice.factory import get_stt_provider, get_tts_provider
 from app.modules.ai_assistant.voice.providers import decode_and_validate_audio
 from app.modules.appointments.service import AppointmentService
@@ -153,9 +154,7 @@ class AssistantOrchestrator:
         return conv
 
     @staticmethod
-    def get_messages(
-        db: Session, *, conversation_id: UUID, actor: User
-    ) -> list[AIMessage]:
+    def get_messages(db: Session, *, conversation_id: UUID, actor: User) -> list[AIMessage]:
         conv = AssistantOrchestrator.get_conversation_for_actor(
             db, conversation_id=conversation_id, actor=actor
         )
@@ -249,9 +248,7 @@ class AssistantOrchestrator:
                     False,
                     False,
                 )
-            preview = "; ".join(
-                f"{s['doctor_name']} at {s['scheduled_at']}" for s in slots[:4]
-            )
+            preview = "; ".join(f"{s['doctor_name']} at {s['scheduled_at']}" for s in slots[:4])
             return (
                 f"Open slots for {target_date.isoformat()}: {preview}.",
                 tool_results,
@@ -487,15 +484,9 @@ class AssistantOrchestrator:
             latest = follow_ups[0]
             notes_part = f" Notes: {latest['notes']}." if latest.get("notes") else ""
             fu_notifs = [
-                n
-                for n in fu_info.get("notifications", [])
-                if n.get("type") == "follow_up_reminder"
+                n for n in fu_info.get("notifications", []) if n.get("type") == "follow_up_reminder"
             ]
-            rem_part = (
-                f" Reminder status: {fu_notifs[0]['delivery_status']}."
-                if fu_notifs
-                else ""
-            )
+            rem_part = f" Reminder status: {fu_notifs[0]['delivery_status']}." if fu_notifs else ""
             return (
                 f"Your follow-up is scheduled for {latest['scheduled_date']} "
                 f"(status: {latest['status']}).{notes_part}{rem_part}",
@@ -575,9 +566,10 @@ class AssistantOrchestrator:
             conv.language = target_language
             patient.preferred_language = target_language
         elif script_lang != "en":
+            # Reply in this turn's script without saving it anywhere: one Devanagari word from
+            # speech-to-text must not switch the rest of the conversation. Only an explicit
+            # choice changes the conversation or profile language.
             target_language = script_lang
-            conv.language = target_language
-            patient.preferred_language = target_language
         else:
             target_language = normalize_language_code(
                 conv.language or patient.preferred_language or "en"
@@ -596,18 +588,20 @@ class AssistantOrchestrator:
                     target_language="en",
                 ).translated_text
             except ExternalServiceError:
-                english_query_text = MockMultilingualProvider().translate(
-                    content.strip(),
-                    source_language=script_lang,
-                    target_language="en",
-                ).translated_text
+                english_query_text = (
+                    MockMultilingualProvider()
+                    .translate(
+                        content.strip(),
+                        source_language=script_lang,
+                        target_language="en",
+                    )
+                    .translated_text
+                )
 
         prior_messages = AssistantOrchestrator.get_messages(
             db, conversation_id=conv.id, actor=actor
         )
-        history = [
-            LLMMessage(role=m.sender.value, content=m.content) for m in prior_messages[-8:]
-        ]
+        history = [LLMMessage(role=m.sender.value, content=m.content) for m in prior_messages[-8:]]
 
         context_summary = ContextManager.build_patient_context(
             db, actor=actor, journey_id=conv.journey_id
@@ -630,14 +624,14 @@ class AssistantOrchestrator:
             reference_now=reference_now,
             speech_confidence=speech_confidence,
         )
-        intent = agent_out.assistant_intent
+        stored_intent = agent_out.stored_intent
 
         user_msg = AIMessage(
             conversation_id=conv.id,
             sender=MessageSender.PATIENT,
             content=content.strip(),
             detected_language=target_language,
-            intent=intent.value,
+            intent=stored_intent,
             extracted_entities_json=agent_out.extracted_entities,
         )
         db.add(user_msg)
@@ -650,9 +644,9 @@ class AssistantOrchestrator:
                 sender=MessageSender.ASSISTANT,
                 content=agent_out.reply_text,
                 detected_language=target_language,
-                intent=intent.value,
+                intent=stored_intent,
                 extracted_entities_json=agent_out.extracted_entities,
-                tool_results_json=[],
+                tool_results_json=agent_out.tool_results,
                 safety_flagged=True,
             )
             db.add(assistant_msg)
@@ -671,10 +665,7 @@ class AssistantOrchestrator:
         if (
             target_language != "en"
             and not agent_out.skip_translation
-            and (
-                isinstance(llm_provider, MockLLMProvider)
-                or detect_language(final_text) == "en"
-            )
+            and (isinstance(llm_provider, MockLLMProvider) or detect_language(final_text) == "en")
         ):
             try:
                 tr_result = translator.translate(
@@ -704,8 +695,11 @@ class AssistantOrchestrator:
             sender=MessageSender.ASSISTANT,
             content=final_text,
             detected_language=target_language,
-            intent=intent.value,
-            extracted_entities_json=agent_out.extracted_entities,
+            intent=stored_intent,
+            extracted_entities_json={
+                **agent_out.extracted_entities,
+                **({"offered_slots": agent_out.offered_slots} if agent_out.offered_slots else {}),
+            },
             tool_results_json=tool_results,
             safety_flagged=False,
         )
@@ -729,9 +723,7 @@ class AssistantOrchestrator:
             )
             db.add(proposal)
             db.flush()
-            exec_state = AgentMemoryStore.get_for_actor(
-                db, conversation_id=conv.id, actor=actor
-            )
+            exec_state = AgentMemoryStore.get_for_actor(db, conversation_id=conv.id, actor=actor)
             if exec_state is not None:
                 exec_state.pending_proposal_id = proposal.id
 
@@ -744,22 +736,14 @@ class AssistantOrchestrator:
         return conv, user_msg, assistant_msg
 
     @staticmethod
-    def confirm_proposal(
-        db: Session, *, proposal_id: UUID, actor: User
-    ) -> AIActionProposal:
+    def confirm_proposal(db: Session, *, proposal_id: UUID, actor: User) -> AIActionProposal:
         AssistantOrchestrator._ensure_patient_caller(actor)
-        return ApprovalManager.execute_proposal(
-            db, proposal_id=proposal_id, actor=actor
-        )
+        return ApprovalManager.execute_proposal(db, proposal_id=proposal_id, actor=actor)
 
     @staticmethod
-    def reject_proposal(
-        db: Session, *, proposal_id: UUID, actor: User
-    ) -> AIActionProposal:
+    def reject_proposal(db: Session, *, proposal_id: UUID, actor: User) -> AIActionProposal:
         AssistantOrchestrator._ensure_patient_caller(actor)
-        return ApprovalManager.reject_proposal(
-            db, proposal_id=proposal_id, actor=actor
-        )
+        return ApprovalManager.reject_proposal(db, proposal_id=proposal_id, actor=actor)
 
     @staticmethod
     def transcribe_audio(
@@ -819,6 +803,7 @@ class AssistantOrchestrator:
         AssistantOrchestrator.get_conversation_for_actor(
             db, conversation_id=conversation_id, actor=actor
         )
+        require_voice_consent(db, actor)
         stt_res = AssistantOrchestrator.transcribe_audio(
             actor=actor,
             audio_base64=audio_base64,
@@ -827,10 +812,11 @@ class AssistantOrchestrator:
             language_hint=preferred_language,
             stt_provider=stt_provider,
         )
-        if stt_res.needs_clarification and not stt_res.text:
+        require_voice_consent(db, actor)
+        if stt_res.needs_clarification:
             clarif_prompt = (
-                "I could not transcribe your speech clearly. Please speak again or type "
-                "your message."
+                "I could not transcribe your speech clearly. Please speak again or review "
+                "the transcript and send it as text."
             )
             audio_out = None
             if synthesize_audio:
@@ -854,7 +840,7 @@ class AssistantOrchestrator:
             speech_confidence=stt_res.confidence,
         )
         audio_out: SpeechSynthesisResult | None = None
-        if synthesize_audio:
+        if synthesize_audio and get_voice_consent(db, actor).granted:
             _conv, _u, assistant_msg = turn
             try:
                 audio_out = (tts_provider or get_tts_provider()).synthesize(

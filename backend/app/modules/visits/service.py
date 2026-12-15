@@ -34,9 +34,7 @@ class VisitService:
                 raise ForbiddenError("Appointment does not belong to the target patient.")
             if appointment.status == AppointmentStatus.CANCELLED:
                 raise ValidationDomainError("Cannot check in for a cancelled appointment.")
-            existing_visit = db.scalar(
-                select(Visit).where(Visit.appointment_id == appointment.id)
-            )
+            existing_visit = db.scalar(select(Visit).where(Visit.appointment_id == appointment.id))
             if existing_visit is not None:
                 raise ConflictError("A visit already exists for this appointment.")
             appointment.status = AppointmentStatus.CHECKED_IN
@@ -93,9 +91,7 @@ class VisitService:
         return visit
 
     @staticmethod
-    def list_for_actor(
-        db: Session, *, actor: User, patient_id: UUID | None = None
-    ) -> list[Visit]:
+    def list_for_actor(db: Session, *, actor: User, patient_id: UUID | None = None) -> list[Visit]:
         stmt = select(Visit)
         if actor.role == UserRole.PATIENT:
             patient = PatientService.resolve_patient_for_actor(

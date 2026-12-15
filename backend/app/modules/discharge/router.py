@@ -79,9 +79,7 @@ def get_discharge_for_visit(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> DischargeRead:
-    discharge = DischargeService.get_by_visit_for_actor(
-        db, visit_id=visit_id, actor=current_user
-    )
+    discharge = DischargeService.get_by_visit_for_actor(db, visit_id=visit_id, actor=current_user)
     return DischargeRead.model_validate(discharge)
 
 

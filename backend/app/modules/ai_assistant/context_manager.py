@@ -7,6 +7,7 @@ from app.core.exceptions import NotFoundError
 from app.modules.appointments.models import AppointmentStatus
 from app.modules.appointments.service import AppointmentService
 from app.modules.auth.models import User
+from app.modules.care.service import CLOSED_STATUSES, CareService
 from app.modules.followups.models import FollowUpStatus
 from app.modules.followups.service import FollowUpService
 from app.modules.journeys.service import JourneyService
@@ -54,9 +55,7 @@ class ContextManager:
         visits = VisitService.list_for_actor(db, actor=actor)
         if visits:
             try:
-                q_pos = QueueService.get_position_for_visit(
-                    db, visit_id=visits[0].id, actor=actor
-                )
+                q_pos = QueueService.get_position_for_visit(db, visit_id=visits[0].id, actor=actor)
                 active_queue = {
                     "ticket_code": q_pos.queue_entry.ticket_code,
                     "status": q_pos.queue_entry.status.value,
@@ -75,7 +74,18 @@ class ContextManager:
             if f.status == FollowUpStatus.SCHEDULED
         ]
 
+        next_appointment = None
+        if upcoming_appts:
+            first = min(upcoming_appts, key=lambda a: a["scheduled_at"])
+            next_appointment = first["scheduled_at"]
+        tasks = CareService.list_for_patient(db, actor=actor)
+        unread = CareService.unread_for_patient(db, actor=actor)
+
         return {
+            "patient_name": f"{patient.first_name} {patient.last_name}".strip(),
+            "next_appointment": next_appointment,
+            "open_care_tasks": sum(1 for t in tasks if t.status not in CLOSED_STATUSES),
+            "unread_care_messages": len(unread),
             "patient_id": str(patient.id),
             "patient_code": patient.patient_code,
             "preferred_language": patient.preferred_language,

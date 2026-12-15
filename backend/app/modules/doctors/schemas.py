@@ -1,9 +1,18 @@
 from datetime import datetime, time
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.modules.departments.schemas import DepartmentCreate, DepartmentRead  # noqa: F401
+
+CONSULTATION_MODES = ("in_person", "video", "phone")
+
+
+def check_modes(value: list[str]) -> list[str]:
+    bad = [m for m in value if m not in CONSULTATION_MODES]
+    if bad:
+        raise ValueError(f"consultation_modes must be a subset of {list(CONSULTATION_MODES)}")
+    return list(dict.fromkeys(value))
 
 
 class DoctorCreate(BaseModel):
@@ -13,6 +22,16 @@ class DoctorCreate(BaseModel):
     full_name: str = Field(min_length=2, max_length=150)
     specialisation: str = Field(min_length=2, max_length=120)
     is_active: bool = True
+    qualifications: str | None = Field(default=None, max_length=255)
+    bio: str | None = None
+    years_experience: int | None = Field(default=None, ge=0, le=70)
+    languages: list[str] = Field(default_factory=list)
+    conditions_treated: list[str] = Field(default_factory=list)
+    consultation_modes: list[str] = Field(default_factory=list)
+    consultation_fee: int | None = Field(default=None, ge=0)
+    room: str | None = Field(default=None, max_length=120)
+
+    _modes = field_validator("consultation_modes")(check_modes)
 
 
 class DoctorRead(DoctorCreate):

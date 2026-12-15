@@ -149,8 +149,7 @@ class QueueService:
             allowed = ALLOWED_QUEUE_TRANSITIONS.get(entry.status, set())
             if new_status not in allowed:
                 raise ValidationDomainError(
-                    f"Cannot move queue ticket from '{entry.status.value}' "
-                    f"to '{new_status.value}'."
+                    f"Cannot move queue ticket from '{entry.status.value}' to '{new_status.value}'."
                 )
 
         entry.status = new_status
@@ -170,9 +169,7 @@ class QueueService:
                         event_type=f"queue_{new_status.value}",
                         trigger_source=JourneyTriggerSource.STAFF_ACTION,
                         actor=actor,
-                        notes=(
-                            f"Queue ticket {entry.ticket_code} updated to {new_status.value}."
-                        ),
+                        notes=(f"Queue ticket {entry.ticket_code} updated to {new_status.value}."),
                         metadata={"queue_id": str(entry.id), "status": new_status.value},
                     )
             NotificationService.emit_for_patient(
@@ -180,8 +177,7 @@ class QueueService:
                 patient_id=visit.patient_id,
                 notification_type=NotificationType.QUEUE_UPDATE,
                 message=(
-                    f"Queue ticket {entry.ticket_code} status is now "
-                    f"{new_status.value.upper()}."
+                    f"Queue ticket {entry.ticket_code} status is now {new_status.value.upper()}."
                 ),
                 deliver_immediately=True,
             )
@@ -215,9 +211,7 @@ class QueueService:
         )
 
     @staticmethod
-    def get_position_for_visit(
-        db: Session, *, visit_id: UUID, actor: User
-    ) -> QueuePositionRead:
+    def get_position_for_visit(db: Session, *, visit_id: UUID, actor: User) -> QueuePositionRead:
         visit = VisitService.get_for_actor(db, visit_id=visit_id, actor=actor)
         entry = db.scalar(select(QueueEntry).where(QueueEntry.visit_id == visit.id))
         if entry is None:
@@ -296,9 +290,7 @@ class QueueService:
         for entry, visit in rows:
             is_mine = caller_patient_id is not None and visit.patient_id == caller_patient_id
             pos_ahead = (
-                waiting_ahead
-                if entry.status in {QueueStatus.WAITING, QueueStatus.CALLED}
-                else 0
+                waiting_ahead if entry.status in {QueueStatus.WAITING, QueueStatus.CALLED} else 0
             )
             est_wait = compute_simulated_wait_minutes(
                 status=entry.status,

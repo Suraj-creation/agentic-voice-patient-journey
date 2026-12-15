@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,13 +16,24 @@ from app.main import create_app
 
 @pytest.fixture(autouse=True)
 def _default_offline_llm_provider(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
-    """Keep all unit/integration tests deterministic offline unless a test overrides it."""
+    """Keep all tests deterministic and offline: the developer's .env (Azure) must not leak in."""
     monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("VOICE_PROVIDER", "mock")
+    monkeypatch.setenv("TRANSLATION_PROVIDER", "mock")
     get_settings.cache_clear()
     try:
         yield
     finally:
         get_settings.cache_clear()
+
+
+FIXED_NOW = datetime(2026, 12, 14, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin booking 'now' so hard-coded 2026-12-xx dates stay in the future."""
+    monkeypatch.setattr("app.modules.appointments.service._utcnow", lambda: FIXED_NOW)
 
 
 @pytest.fixture()
@@ -60,6 +72,8 @@ def client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Generator[TestClient, None, None]:
     monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("VOICE_PROVIDER", "mock")
+    monkeypatch.setenv("TRANSLATION_PROVIDER", "mock")
     get_settings.cache_clear()
     app = create_app(test_settings)
 

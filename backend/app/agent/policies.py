@@ -29,6 +29,16 @@ _CONFIRM_PHRASES_EN = (
     "book it",
     "go ahead",
     "proceed",
+    "yeah",
+    "yep",
+    "i confirm",
+    "confirmed",
+)
+# After a confirm phrase only these filler words may follow ("yes, please book it").
+# Anything else ("yes, but make it 3 pm") is not a clean confirmation.
+_CONFIRM_FILLER = frozenset(
+    "please thanks thank you book it confirm go ahead proceed that works is right "
+    "correct the appointment yes yeah yep sure i".split()
 )
 _CONFIRM_PHRASES_INDIC = (
     "हाँ",
@@ -121,11 +131,11 @@ class ToolPermissionPolicy:
             return "reject"
 
         for phrase in _CONFIRM_PHRASES_EN:
-            if re.fullmatch(rf"{re.escape(phrase)}(?:\s+please)?", clean) or clean.startswith(
-                f"{phrase},"
-            ):
-                return "confirm"
-        if any(phrase in text for phrase in _CONFIRM_PHRASES_INDIC):
+            if clean == phrase or clean.startswith((f"{phrase},", f"{phrase} ")):
+                rest = re.findall(r"[a-z']+", clean[len(phrase) :])
+                if all(w in _CONFIRM_FILLER for w in rest):
+                    return "confirm"
+        if len(text.split()) <= 4 and any(phrase in text for phrase in _CONFIRM_PHRASES_INDIC):
             return "confirm"
 
         return "ambiguous"

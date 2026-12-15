@@ -20,6 +20,16 @@ STAFF_ROLES: tuple[UserRole, ...] = (
     UserRole.ADMIN,
 )
 
+# Service staff (phase 11) may log in to the staff portal but are deliberately NOT in
+# STAFF_ROLES, which gates broad patient/appointment/journey access.
+SERVICE_STAFF_ROLES: tuple[UserRole, ...] = (
+    UserRole.PHARMACIST,
+    UserRole.LAB_TECHNICIAN,
+    UserRole.BILLING,
+)
+
+STAFF_LOGIN_ROLES: tuple[UserRole, ...] = STAFF_ROLES + SERVICE_STAFF_ROLES
+
 CLINICAL_ROLES: tuple[UserRole, ...] = (
     UserRole.NURSE,
     UserRole.DOCTOR,
