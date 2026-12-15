@@ -198,7 +198,7 @@ def test_scenario_a_c_g_available_multiturn_confirm_and_idempotency(
         reference_now=ref_ist,
     )
     assert "Dr. Sharma is available on Friday, 18 December at 11:00 AM" in r3.content
-    assert "yes, book it" in r3.content.lower()
+    assert "book it?" in r3.content.lower()
     assert r3.action_proposal is not None
     assert r3.action_proposal.status == ProposalStatus.PENDING
     assert db_session.scalars(select(Appointment)).all() == []
@@ -224,7 +224,7 @@ def test_scenario_a_c_g_available_multiturn_confirm_and_idempotency(
         llm_provider=provider,
         reference_now=ref_ist,
     )
-    assert "confirmed" in r4.content.lower()
+    assert "is booked" in r4.content.lower()
     appts = db_session.scalars(select(Appointment)).all()
     assert len(appts) == 1
     # 11:00 IST is stored as a real UTC instant (05:30Z).
@@ -275,7 +275,7 @@ def test_scenario_b_d_e_f_unavailable_change_decline_and_race_recovery(
         llm_provider=provider,
         reference_now=ref_ist,
     )
-    assert "unavailable" in r1.content.lower()
+    assert "already booked" in r1.content.lower()
     assert "10:00" in r1.content and "12:00" in r1.content
     assert r1.action_proposal is None
 

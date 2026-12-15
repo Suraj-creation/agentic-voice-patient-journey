@@ -49,6 +49,10 @@ Staff never lose control: doctors, nurses, pharmacy, lab and billing work from t
 |---|---|
 | ![Knowledge base](docs/screenshots/10-admin-knowledge-base.png) | ![PDF report](docs/screenshots/11-pdf-lab-report.png) |
 
+| Agent traces: every turn's intent, tools, latency and outcome (no message text stored) |
+|---|
+| ![Agent traces](docs/screenshots/12-admin-agent-traces.png) |
+
 <details>
 <summary>Landing page</summary>
 
@@ -89,8 +93,12 @@ Staff never lose control: doctors, nurses, pharmacy, lab and billing work from t
 - Overdue requests **escalate after 4 hours**. Video consults get an auto-generated meeting room (Jitsi, configurable).
 
 ### 📄 Records you can hold
-- Released lab results, prescriptions and invoices appear as **structured cards** in chat, with flagged values highlighted.
+- Released lab results, prescriptions, invoices and **appointment slips** appear as **structured cards** in chat, with flagged values highlighted. Ask for several at once ("my report and prescription", "all my documents") and every card comes back together.
 - **Download PDF** produces a branded, A4 executive document (hospital mark, patient block, styled tables, dated footer), generated server-side from actor-scoped data. Unreleased results are never exposed.
+
+### 🔎 Traceability & observability
+- Every agent turn is recorded as a **trace**: channel (voice/text), language, intent, open flow, each tool with its outcome, latency and result (answered, awaiting confirmation, executed, safety). Message text and record contents are never stored in traces.
+- Admin **Agent traces** console with 24-hour KPIs (turns, voice share, average and p95 latency, tool failure rate) and filters; one structured `agent_turn` log line per turn.
 
 ### 🌐 Multilingual
 - English, Hindi, Kannada, Bengali (plus Spanish): Azure OpenAI translation normalises speech-to-text input and localises replies, with a translation safety validator that preserves numbers, times and names.
@@ -267,6 +275,16 @@ Set-Location ..\frontend
 npm test
 npm run build
 ```
+
+**Live end-to-end check** (real conversations against the running backend and its configured LLM, the same endpoint the voice relay uses; seeds a throwaway patient through the staff APIs):
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe tests\e2e\live_capabilities.py            # all scenarios
+.\.venv\Scripts\python.exe tests\e2e\live_capabilities.py --only hindi_booking
+```
+
+It covers booking, rescheduling and cancelling by voice, triage and emergencies, doctor and hospital questions, records with every offered PDF downloaded and verified, the care-team relay, and Hindi↔English switching mid-conversation, and fails on deflections or a prompt repeated three times.
 
 The suites cover booking safety (no write before confirmation, idempotency, past-slot rejection), timezone correctness, agent flows replayed from real transcripts (including mixed Hindi/English), care-team relay and internal-note isolation, document access control, and the realtime voice session.
 

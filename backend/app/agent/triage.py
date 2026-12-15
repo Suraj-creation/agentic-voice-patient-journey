@@ -122,10 +122,15 @@ def triage_reply(symptom_text: str, matches: list[dict[str, Any]]) -> str:
         return ""
     top = matches[0]
     terms = top.get("matched_terms") or []
+    sorry = (
+        f"I am sorry you are dealing with {terms[0]}. "
+        if terms and _FIRST_PERSON_RE.search(symptom_text)
+        else ""
+    )
     phrase = f"For {terms[0]}" if terms else "For that"
     where = top.get("room") or top.get("floor_location")
     exp = _years(top)
-    intro = f"{phrase}, our {top['department_name']} team can help. {top['full_name']}"
+    intro = f"{sorry}{phrase}, our {top['department_name']} team can help. {top['full_name']}"
     if exp:
         intro += f", with {exp},"
     intro += f" sees patients in {where}." if where else " sees patients here."

@@ -105,3 +105,32 @@ def test_staff_forbidden(client: TestClient, world) -> None:
     res = client.get(f"{URL}/lab/{world['lab'].id}.pdf", headers=_h(world["staff"]))
     assert res.status_code == 403
     assert client.get(f"{URL}/lab/{world['lab'].id}.pdf").status_code == 401
+
+
+def test_appointment_slip_pdf_own_only(client: TestClient, world, db_session: Session) -> None:
+    from datetime import timedelta
+
+    from app.modules.appointments.models import Appointment, AppointmentStatus
+    from app.modules.departments.models import Department
+    from app.modules.doctors.models import Doctor
+
+    dept = Department(name="Cardiology Slip", code="CARD-SLIP")
+    db_session.add(dept)
+    db_session.flush()
+    doc = Doctor(doctor_code="D-SLIP", full_name="Dr. Slip Test", specialisation="Cardiology",
+                 department_id=dept.id, room="OPD Block A, Room 201")  # fmt: skip
+    db_session.add(doc)
+    db_session.flush()
+    from sqlalchemy import select
+
+    p1 = db_session.scalar(select(Patient).where(Patient.user_id == world["u1"].id))
+    appt = Appointment(patient_id=p1.id, doctor_id=doc.id,
+                       scheduled_at=utc_now() + timedelta(days=2),
+                       status=AppointmentStatus.CONFIRMED, duration_minutes=20)  # fmt: skip
+    db_session.add(appt)
+    db_session.commit()
+    ok = client.get(f"{URL}/appointment/{appt.id}.pdf", headers=_h(world["u1"]))
+    assert ok.status_code == 200 and ok.content.startswith(b"%PDF")
+    assert "appointment-slip" in ok.headers["content-disposition"]
+    other = client.get(f"{URL}/appointment/{appt.id}.pdf", headers=_h(world["u2"]))
+    assert other.status_code == 404

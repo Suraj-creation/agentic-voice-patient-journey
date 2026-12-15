@@ -103,6 +103,19 @@ MONTH_DAY_RE = re.compile(
     re.IGNORECASE,
 )
 SLASH_DATE_RE = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
+# "on 16th", "the 16th", "on the 16": a day of month with no month named.
+BARE_DAY_RE = re.compile(
+    r"\b(?:on\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?|(?:the\s+)?(\d{1,2})(?:st|nd|rd|th))\b"
+    r"(?!\s*(?::|am\b|pm\b|o'?\s?clock|slot|option|one\b|visit|time|floor|dose|week|"
+    r"day\b|tablet|year|month|appointment|doctor|person|attempt))",
+    re.IGNORECASE,
+)
+# "2 in the afternoon", "5 o'clock in the evening", "10 in the morning".
+HOUR_IN_PART_RE = re.compile(
+    r"\b(\d{1,2})(?::(\d{2}))?\s*(?:o'?\s?clock\s*)?(?:in\s+the\s+|at\s+)?"
+    r"(morning|afternoon|evening|night)\b",
+    re.IGNORECASE,
+)
 AM_PM_TIME_RE = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", re.IGNORECASE)
 TIME_24_RE = re.compile(r"\b([01]?\d|2[0-3]):([0-5]\d)\b")
 SLOT_NUM_RE = re.compile(r"\b(?:slot|option)\s*#?(\d+)\b", re.IGNORECASE)
@@ -274,6 +287,19 @@ def resolve_booking_entities(
             resolved_date = date(int(sd.group(3)), int(sd.group(2)), int(sd.group(1)))
         except ValueError:
             resolved_date = None
+    if resolved_date is None and (bd := BARE_DAY_RE.search(clean)):
+        day_v = int(bd.group(1) or bd.group(2))
+        if 1 <= day_v <= 31:
+            y, m = today_local.year, today_local.month
+            for _ in range(3):  # this month if still ahead, else the next month that has it
+                try:
+                    cand = date(y, m, day_v)
+                except ValueError:
+                    cand = None
+                if cand is not None and cand >= today_local:
+                    resolved_date = cand
+                    break
+                y, m = (y + 1, 1) if m == 12 else (y, m + 1)
     if resolved_date is None and (
         "day after tomorrow" in lower or "परसों" in clean or "ನಾಡಿದ್ದು" in clean or "পরশু" in clean
     ):
@@ -313,6 +339,12 @@ def resolve_booking_entities(
             resolved_time = f"{hour_24:02d}:{minute:02d}"
     elif t24 := TIME_24_RE.search(clean):
         resolved_time = f"{int(t24.group(1)):02d}:{int(t24.group(2)):02d}"
+    elif hp := HOUR_IN_PART_RE.search(clean):
+        hour, minute, part = int(hp.group(1)), int(hp.group(2) or 0), hp.group(3).lower()
+        if 1 <= hour <= 12 and 0 <= minute <= 59:
+            if part in {"afternoon", "evening", "night"} and hour < 12:
+                hour += 12
+            resolved_time = f"{hour:02d}:{minute:02d}"
     elif "morning" in lower or "सुबह" in clean or "ಬೆಳಿಗ್ಗೆ" in clean or "সকাল" in clean:
         time_window = ("08:00", "12:00")
     elif "afternoon" in lower or "दोपहर" in clean or "ಮಧ್ಯಾಹ್ನ" in clean or "দুপুর" in clean:

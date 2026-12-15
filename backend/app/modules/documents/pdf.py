@@ -212,3 +212,29 @@ def invoice_pdf(patient: Patient, inv) -> bytes:
     return _render(
         patient, "Invoice", [_kv(pairs), Spacer(1, 5 * mm), items, totals, Spacer(1, 5 * mm), note]
     )
+
+
+def appointment_pdf(patient: Patient, appt) -> bytes:
+    """Appointment slip: who, when, where, and what to do on arrival (hospital policy text)."""
+    doc = appt.doctor
+    dept = doc.department if doc is not None else None
+    where = (doc.room if doc is not None else None) or (dept.floor_location if dept else None)
+    pairs = [
+        ("Doctor", doc.full_name if doc is not None else "-"),
+        ("Department", dept.name if dept is not None else "-"),
+        ("Date and time", _fmt_dt(appt.scheduled_at) + " (hospital time)"),
+        ("Duration", f"{appt.duration_minutes} minutes"),
+        ("Where", where or "-"),
+        ("Status", appt.status.value.replace("_", " ").title()),
+        ("Reference", str(appt.id)[:8].upper()),
+    ]
+    if appt.reason_for_visit:
+        pairs.append(("Reason for visit", appt.reason_for_visit))
+    notes = [
+        "Please arrive 15 minutes early for your first visit so registration and check-in are "
+        "completed. There is a 15-minute grace period.",
+        "Bring a photo ID, this slip, and any previous reports or prescriptions.",
+        "Need to change the time? Ask the Care Assistant, or call the front desk.",
+    ]
+    body = [_kv(pairs), Spacer(1, 6 * mm)] + [_p(f"- {n}", _base) for n in notes]
+    return _render(patient, "Appointment Confirmation", body)

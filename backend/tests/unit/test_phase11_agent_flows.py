@@ -828,3 +828,37 @@ def test_yes_send_it_confirms() -> None:
     assert yes_no("Yes, send it") == "confirm"
     assert yes_no("yes please submit it") == "confirm"
     assert yes_no("yes but change the time") == "ambiguous"
+
+
+def test_bare_day_of_month_and_spoken_pm_book_a_named_doctor(world, chat: Chat) -> None:
+    from app.agent.entities import resolve_booking_entities
+
+    e = resolve_booking_entities("appointment with Dr. Ananya Rao on 16th at 2 p.m")
+    assert e.preferred_date is not None and e.preferred_date.day == 16
+    assert e.preferred_time == "14:00"
+    assert resolve_booking_entities("at 2 in the afternoon").preferred_time == "14:00"
+    assert resolve_booking_entities("my 3rd visit").preferred_date is None
+
+
+def test_new_request_at_confirm_step_sets_it_aside(world, chat: Chat) -> None:
+    chat.say("send a message to the nurses that I feel dizzy after the injection")
+    reply = chat.say("what are the ICU visiting hours?")
+    assert "unsent" in reply
+    assert "say yes" not in reply.lower()
+    assert _tasks(world["db"]) == []
+
+
+def test_condition_search_falls_back_to_specialist(world, chat: Chat) -> None:
+    reply = chat.say("who should I see for diabetes?")
+    assert "No active doctors" not in reply
+
+
+def test_several_records_in_one_request(world, chat: Chat) -> None:
+    from app.agent.care_flows import record_kinds
+
+    assert record_kinds("download my report and prescription") == ["lab", "prescription"]
+    assert record_kinds("give me all my documents") == ["lab", "prescription", "invoice"]
+    reply = chat.say("show me my reports, prescriptions and bills")
+    tools = chat.tools()
+    assert {"get_released_lab_results", "get_my_prescriptions", "get_my_invoices"} <= set(tools)
+    assert "Download PDF" in reply

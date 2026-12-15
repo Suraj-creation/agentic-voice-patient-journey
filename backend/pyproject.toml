@@ -46,3 +46,6 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/e2e/*" = ["E501"]  # scenario tables read best one turn per line

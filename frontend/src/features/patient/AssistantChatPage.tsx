@@ -120,7 +120,7 @@ export function AssistantChatPage() {
   }, [messages, pendingUser, working, loading]);
 
   /** Send one patient turn to the hospital agent (typed or spoken). */
-  const runTurn = useCallback(async (text: string): Promise<string> => {
+  const runTurn = useCallback(async (text: string, channel: "text" | "voice" = "text"): Promise<string> => {
     const conv = conversationRef.current;
     if (!conv) throw new Error("No conversation");
     setError(null);
@@ -129,7 +129,7 @@ export function AssistantChatPage() {
     workingRef.current = true;
     setWorking(true);
     try {
-      const turn = await api.assistant.sendMessage(conv.id, { content: text });
+      const turn = await api.assistant.sendMessage(conv.id, { content: text, channel });
       setConversation(turn.conversation);
       setMessages((prev) => [...prev, turn.user_message, turn.assistant_message]);
       // A turn can resolve an earlier proposal (e.g. a spoken "yes, book it"); re-read the
@@ -165,7 +165,7 @@ export function AssistantChatPage() {
 
   const voice = useRealtimeVoice(conversation?.id ?? null, {
     onTranscript: (text) => setPendingUser(text),
-    onUtterance: runTurn,
+    onUtterance: (utterance: string) => runTurn(utterance, "voice"),
     onUnclear: (transcript) => {
       setPendingUser(null);
       setNotice(UNCLEAR_SPEECH_MESSAGE);

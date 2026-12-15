@@ -28,7 +28,7 @@ from app.agent.state import AgentState
 from app.agent.tool_registry import AgentToolRegistry, ToolExecutionContext
 from app.agent.tools.knowledge_tools import suggest_topics
 from app.agent.triage import SYMPTOM_MENTION_RE as _SYMPTOM_MENTION_RE
-from app.agent.triage import emergency_reply, has_red_flag
+from app.agent.triage import doctor_blurb, emergency_reply, has_red_flag, modes_phrase
 from app.core.exceptions import ExternalServiceError
 from app.core.hospital_time import as_utc, to_hospital
 from app.modules.ai_assistant.guardrails import (
@@ -113,6 +113,25 @@ def _format_slot_list(slots: list[dict[str, Any]], limit: int = _MAX_OFFERED_SLO
     return f"{labels} (and {extra} more)" if extra > 0 else labels
 
 
+def _appointments_reply(active: list[dict[str, Any]]) -> str:
+    """Upcoming visits, soonest first, each with the doctor and the time."""
+    active = sorted(active, key=lambda a: a["scheduled_at"])
+
+    def one(a: dict[str, Any]) -> str:
+        who = a.get("doctor_name") or "your doctor"
+        tail = "" if a.get("status") == "confirmed" else f" ({a['status']})"
+        return f"{who} on {_format_when(a['scheduled_at'])}{tail}"
+
+    if len(active) == 1:
+        return f"You have one upcoming appointment: {one(active[0])}. Would you like to change it?"
+    lines = "; ".join(one(a) for a in active[:4])
+    more = f", and {len(active) - 4} more" if len(active) > 4 else ""
+    return (
+        f"You have {len(active)} upcoming appointments: {lines}{more}. "
+        "Would you like to change any?"
+    )
+
+
 def _offer_slots(entities: dict[str, Any], slots: list[dict[str, Any]]) -> None:
     """Record the slots read out this turn (limit matches _format_slot_list)."""
     shown = slots[:_MAX_OFFERED_SLOTS]
@@ -164,7 +183,7 @@ def _already_booked_reply(ctx: ToolExecutionContext) -> str:
     return (
         "That appointment is already booked, so there is nothing more to confirm: "
         f"{_booked_summary(ctx.db, appt.doctor_id, appt.scheduled_at.isoformat())}. "
-        f"Appointment ID {str(appt.id)[:8]}, status {appt.status.value}."
+        "You will find it under Appointments."
     )
 
 
@@ -349,6 +368,12 @@ _CHOICE_HELP_RE = re.compile(
     re.IGNORECASE,
 )
 _CHOICE_SWITCH_INTENTS = _INTENT_SWITCHES | {AgentIntent.SYMPTOM_TRIAGE, AgentIntent.FIND_DOCTOR}
+_CONFIRM_ESCAPE_INTENTS = _CHOICE_SWITCH_INTENTS | {
+    AgentIntent.RETRIEVE_HOSPITAL_INFO,
+    AgentIntent.CAPABILITIES,
+    AgentIntent.CANCEL_APPOINTMENT,
+    AgentIntent.RESCHEDULE_APPOINTMENT,
+}
 
 
 def _choice_step_switch(
@@ -519,6 +544,22 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
         entities["_booking_declined"] = True
         agent_intent = AgentIntent.BOOK_APPOINTMENT
 
+    # "yes" to "Shall I book <closest time>?": take the first time we offered (still read back).
+    if (
+        flow is None
+        and state.get("pending_action") is None
+        and entities.get("_prior_booking_active")
+        and entities.get("_offered_slots")
+        and not slot_index
+        and not pref_time
+        and len(english_text.split()) <= 6
+        and care_flows.yes_no(english_text, speech_confidence) == "confirm"
+    ):
+        slot_index = 1
+        entities.pop("preferred_time", None)
+        entities.pop("time_window", None)
+        agent_intent = AgentIntent.BOOK_APPOINTMENT
+
     # A bare yes/no with nothing open to answer is not a new request (never re-triggers a write).
     if (
         flow is None
@@ -553,6 +594,26 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
                 flow = None
                 agent_intent = choice_switch
                 if choice_switch == AgentIntent.SYMPTOM_TRIAGE:
+                    entities["symptom_text"] = english_text
+            elif (
+                flow["step"] == "confirm"
+                and care_flows.yes_no(english_text, speech_confidence) == "ambiguous"
+                and (
+                    bool(_SYMPTOM_MENTION_RE.search(english_text))
+                    or (det_intent in _CONFIRM_ESCAPE_INTENTS and det_intent != f_int)
+                )
+            ):
+                # Waiting for "yes" but the patient moved on: set the request aside (unsent)
+                # instead of repeating "please say yes or no".
+                flow = None
+                entities["_flow_dropped"] = ftype
+                agent_intent = (
+                    AgentIntent.SYMPTOM_TRIAGE
+                    if _SYMPTOM_MENTION_RE.search(english_text)
+                    and det_intent not in _CONFIRM_ESCAPE_INTENTS
+                    else det_intent
+                )
+                if agent_intent == AgentIntent.SYMPTOM_TRIAGE:
                     entities["symptom_text"] = english_text
             elif (det_intent in _FLOW_INTERRUPTS or switch) and not care_flows.hard_cancel(
                 english_text
@@ -603,6 +664,14 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
                 agent_intent = AgentIntent.SMALL_TALK
             else:
                 flow = None
+
+    # "all my documents", "my report and prescription": a records request, not a FAQ.
+    if (
+        flow is None
+        and len(care_flows.record_kinds(english_text)) >= 2
+        and re.search(r"\b(my|mine|download|show|give|send|see)\b", english_text, re.IGNORECASE)
+    ):
+        agent_intent = AgentIntent.CHECK_LAB_RESULTS
 
     base_intent = legacy_assistant_intent(agent_intent, english_text)
 
@@ -732,14 +801,24 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
 
     if pending_action is not None:
         p_type = str(pending_action.get("action_type") or "BOOK_APPOINTMENT")
-        if p_type == "BOOK_APPOINTMENT" and _did_booking_change(
-            pending_action,
-            doctor_name=doctor_name,
-            department=department,
-            preferred_date=pref_date.isoformat() if pref_date else None,
-            preferred_time=pref_time,
-            slot_index=slot_index,
-            time_window=time_window,
+        # A plain "yes, book it" (in any language) answers the read-back; entities the model
+        # guessed from history must not turn it into a new search.
+        plain_yes = "confirm" in {
+            care_flows.yes_no(raw_text, speech_confidence),
+            care_flows.yes_no(english_text, speech_confidence),
+        } and not (pref_date or pref_time or time_window)
+        if (
+            p_type == "BOOK_APPOINTMENT"
+            and not plain_yes
+            and _did_booking_change(
+                pending_action,
+                doctor_name=doctor_name,
+                department=department,
+                preferred_date=pref_date.isoformat() if pref_date else None,
+                preferred_time=pref_time,
+                slot_index=slot_index,
+                time_window=time_window,
+            )
         ):
             if doctor_name is None and pending_action.get("doctor_id") and not department:
                 entities["_doctor_id"] = str(pending_action["doctor_id"])
@@ -940,8 +1019,10 @@ def _plan_booking_step(
                 "needs_clarification": True,
                 "entities_update": update,
                 "final_response": (
-                    f"Unfortunately, {doc_label} is unavailable at that time on {day_label}. "
-                    f"Open times are: {_format_slot_list(alternatives)}. Which would you prefer?"
+                    f"{doc_label} is already booked at that time on {day_label}. The closest "
+                    f"open times are {_format_slot_list(alternatives, limit=3)}. "
+                    f"Shall I book {slot_labels(shown[:1])[0]} for you, or would another time "
+                    "suit you better?"
                 ),
             }
         return {
@@ -1035,8 +1116,8 @@ def _plan_cancel_or_reschedule_step(
                 "payload": {"appointment_id": target_appt["appointment_id"]},
             },
             "final_response": (
-                f"Your appointment on {_format_when(target_appt['scheduled_at'])} is scheduled. "
-                "Please confirm below or reply 'Confirm cancellation' if you want me to cancel it."
+                f"I can cancel your appointment on {_format_when(target_appt['scheduled_at'])}. "
+                "Nothing changes until you confirm. Shall I go ahead and cancel it?"
             ),
         }
 
@@ -1098,7 +1179,7 @@ def _plan_cancel_or_reschedule_step(
         "final_response": (
             f"{chosen_slot['doctor_name']} is available on "
             f"{_format_when(chosen_slot['scheduled_at'])}. "
-            "Please confirm below or reply 'Confirm reschedule' to move your appointment."
+            "Shall I move your appointment to that time? Nothing changes until you confirm."
         ),
     }
 
@@ -1154,8 +1235,8 @@ def _plan_journey_action_step(state: AgentState, intent: AgentIntent) -> dict[st
                 "payload": fields,
             },
             "final_response": (
-                f"I prepared profile update ({preview}). Please confirm below or reply "
-                "'Confirm' to apply this change."
+                f"I will update your profile: {preview}. Nothing changes until you confirm. "
+                "Shall I go ahead?"
             ),
         }
 
@@ -1700,8 +1781,8 @@ def _observe_booking_tool(
             "final_response": (
                 f"{draft.get('doctor_name') or 'The doctor'} is available on "
                 f"{_format_when(str(draft.get('scheduled_at_utc') or ''))}. "
-                "I have not booked it yet. Shall I book this appointment? "
-                "Please say 'Yes, book it' to confirm, or tell me a different date or time."
+                "I have not booked it yet. Shall I go ahead and book it? "
+                "You can also tell me a different date or time."
             ),
         }
 
@@ -1724,9 +1805,8 @@ def _observe_booking_tool(
                 "current_journey_stage": "APPOINTMENT",
                 "journey_id": appt.get("journey_id") or state.get("journey_id"),
                 "final_response": (
-                    f"{prefix}: {where}. "
-                    f"Appointment ID {str(appt.get('appointment_id', ''))[:8]}, "
-                    f"status {appt.get('status')}."
+                    f"{prefix}: {where}. You will find it under Appointments. "
+                    "Is there anything else I can help you with?"
                 ),
             }
         entities.pop("_available_slots", None)
@@ -1744,6 +1824,45 @@ def _observe_booking_tool(
         }
 
     return {"extracted_entities": entities}
+
+
+def _doctor_profile_reply(
+    config: RunnableConfig, full_name: str, state: AgentState
+) -> dict[str, Any] | None:
+    """'Tell me about Dr. X': the doctor's real profile (never invented), then an offer."""
+    cfg = _cfg(config)
+    if cfg.get("registry") is None or cfg.get("ctx") is None:
+        return None
+    fc = care_flows.FlowContext(
+        registry=cfg["registry"],
+        ctx=cfg["ctx"],
+        text=state["normalized_english_input"],
+        speech_confidence=cfg.get("speech_confidence"),
+        timezone_name=cfg.get("timezone_name", "Asia/Kolkata"),
+        reference_now=cfg.get("reference_now"),
+    )
+    entry = fc.call("lookup_doctor_profile", {"doctor_name": full_name})
+    docs = (entry.get("result") or {}).get("doctors") or []
+    if len(docs) != 1:
+        return None
+    d = docs[0]
+    parts = [f"{doctor_blurb(d)}, is in our {d.get('department_name') or d['specialisation']} team"]
+    if d.get("room") or d.get("floor_location"):
+        parts.append(f"and sees patients in {d.get('room') or d.get('floor_location')}")
+    reply = " ".join(parts) + "."
+    if d.get("bio"):
+        reply += f" {str(d['bio']).strip()}"
+    if d.get("modes"):
+        reply += f" Consults are available {modes_phrase(d['modes'])}."
+    reply += f" Shall I check {d['full_name']}'s open times, or set up a consult?"
+    flow = care_flows.new_flow(
+        "triage_offer", "offer", {"doctors": [care_flows.doctor_dict(d)], "symptom": ""}
+    )
+    return {
+        "final_response": reply,
+        "tool_results": [*state["tool_results"], *fc.records],
+        "_flow": flow,
+    }
 
 
 def observe_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
@@ -1768,10 +1887,32 @@ def observe_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         doctors = data.get("doctors") or []
         entities["_searched_doctors"] = doctors
         if not doctors:
+            # A condition or symptom ("who treats diabetes?") is not a department name: match it
+            # to the right specialist instead of reporting an empty search.
+            cfg = _cfg(config)
+            fc = care_flows.FlowContext(
+                registry=cfg["registry"],
+                ctx=cfg["ctx"],
+                text=state["normalized_english_input"],
+                speech_confidence=cfg.get("speech_confidence"),
+                timezone_name=cfg.get("timezone_name", "Asia/Kolkata"),
+                reference_now=cfg.get("reference_now"),
+            )
+            res = care_flows.triage(fc, state["normalized_english_input"])
+            if res.flow is not None:
+                entities["_flow"] = res.flow
+            entities["_skip_llm_rewrite"] = True
             return {
                 "extracted_entities": entities,
-                "final_response": "No active doctors matched your search criteria.",
+                "final_response": res.reply,
+                "tool_results": [*state["tool_results"], *fc.records],
             }
+        if base_intent == AssistantIntent.SEARCH_DOCTORS and len(doctors) == 1:
+            profile = _doctor_profile_reply(config, doctors[0]["full_name"], state)
+            if profile is not None:
+                entities["_flow"] = profile.pop("_flow")
+                entities["_skip_llm_rewrite"] = True
+                return {"extracted_entities": entities, **profile}
         if base_intent == AssistantIntent.SEARCH_DOCTORS:
             summary = "; ".join(
                 f"{d['full_name']} ({d['specialisation']})"
@@ -1829,10 +1970,7 @@ def observe_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
             }
         return {
             "extracted_entities": entities,
-            "final_response": (
-                f"Your next appointment is scheduled for {_format_when(active[0]['scheduled_at'])} "
-                f"(status: {active[0]['status']})."
-            ),
+            "final_response": _appointments_reply(active),
         }
 
     if tool_name == "cancel_appointment":
@@ -1842,7 +1980,15 @@ def observe_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
                 "extracted_entities": entities,
                 "pending_action": None,
                 "approval_status": "executed",
-                "final_response": f"Appointment {appt.get('appointment_id')} has been cancelled.",
+                "final_response": (
+                    "Done, your appointment"
+                    + (
+                        f" on {_format_when(str(appt['scheduled_at']))}"
+                        if appt.get("scheduled_at")
+                        else ""
+                    )
+                    + " is cancelled. Would you like to book another time?"
+                ),
             }
         return {
             "extracted_entities": entities,
@@ -1860,8 +2006,9 @@ def observe_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
                 "approval_status": "executed",
                 "current_journey_stage": "APPOINTMENT",
                 "final_response": (
-                    f"Your appointment has been rescheduled to "
-                    f"{_format_when(str(appt.get('scheduled_at') or ''))}."
+                    f"Done, your appointment has been rescheduled to "
+                    f"{_format_when(str(appt.get('scheduled_at') or ''))}. "
+                    "Is there anything else I can help you with?"
                 ),
             }
         return {

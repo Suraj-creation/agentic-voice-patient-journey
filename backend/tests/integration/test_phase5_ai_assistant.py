@@ -225,7 +225,7 @@ def test_ai_assistant_tools_confirmations_safety_and_permissions(
         json={"content": "When is my appointment?"},
     )
     assert t4.status_code == 201
-    assert "scheduled for" in t4.json()["assistant_message"]["content"]
+    assert "upcoming appointment" in t4.json()["assistant_message"]["content"]
 
     # 6. Medical safety escalation blocks diagnosis/prescription requests
     t_med = client.post(

@@ -59,15 +59,48 @@ describe("RecordCards", () => {
     expect(screen.getByText("Lipid Profile")).toBeInTheDocument();
     expect(screen.getByText("LDL")).toBeInTheDocument();
     expect(screen.getByText(/138 mg\/dL/)).toBeInTheDocument();
-    expect(screen.getByText(/\+1 more/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /download pdf/i }));
+    expect(screen.getByText("CBC")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /download pdf/i })[0]);
     await waitFor(() => expect(api.documents.download).toHaveBeenCalledWith("lab", "ord-1"));
   });
 
   it("shows an inline error when the download fails", async () => {
     vi.mocked(api.documents.download).mockRejectedValue(new Error("Could not download"));
     renderCards();
-    fireEvent.click(screen.getByRole("button", { name: /download pdf/i }));
+    fireEvent.click(screen.getAllByRole("button", { name: /download pdf/i })[0]);
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not download");
+  });
+});
+
+describe("RecordCards appointments", () => {
+  it("offers a slip download for a just-booked appointment", () => {
+    vi.mocked(api.documents.download).mockResolvedValue(undefined);
+    const msg = {
+      id: "m2",
+      sender: "assistant",
+      content: "Booked.",
+      tool_results_json: [
+        {
+          tool: "confirm_appointment_booking",
+          success: true,
+          result: {
+            appointment: {
+              appointment_id: "ap-1",
+              doctor_name: "Dr. Ananya Rao",
+              scheduled_at: "2026-12-17T03:30:00+00:00",
+              status: "confirmed",
+            },
+          },
+        },
+      ],
+    } as unknown as AIMessageRead;
+    render(
+      <Theme theme={neutralTheme} mode="light">
+        <RecordCards message={msg} />
+      </Theme>,
+    );
+    expect(screen.getByText("Dr. Ananya Rao")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /download slip/i }));
+    expect(api.documents.download).toHaveBeenCalledWith("appointment", "ap-1");
   });
 });

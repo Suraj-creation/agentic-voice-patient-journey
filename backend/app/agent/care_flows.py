@@ -411,7 +411,7 @@ def small_talk_reply(text: str, flow_hint: str | None = None) -> str:
 # ---- symptom triage ------------------------------------------------------------------------
 
 
-def _doctor_dict(d: dict[str, Any]) -> dict[str, Any]:
+def doctor_dict(d: dict[str, Any]) -> dict[str, Any]:
     keep = (
         "doctor_id full_name specialisation department_name floor_location room "
         "qualifications years_experience modes matched_terms bio"
@@ -421,13 +421,13 @@ def _doctor_dict(d: dict[str, Any]) -> dict[str, Any]:
 
 def triage(fc: FlowContext, symptom_text: str) -> FlowResult:
     entry = fc.call("match_symptoms_to_doctors", {"text": symptom_text})
-    docs = [_doctor_dict(d) for d in (entry.get("result") or {}).get("doctors", [])]
+    docs = [doctor_dict(d) for d in (entry.get("result") or {}).get("doctors", [])]
     if entry["success"] and docs:
         reply = triage_reply(symptom_text, docs)
         flow = new_flow("triage_offer", "offer", {"doctors": docs, "symptom": symptom_text[:200]})
         return FlowResult(reply, flow)
     fb = fc.call("lookup_doctor_profile", {"specialisation_or_department": "General Medicine"})
-    docs = [_doctor_dict(d) for d in (fb.get("result") or {}).get("doctors", [])]
+    docs = [doctor_dict(d) for d in (fb.get("result") or {}).get("doctors", [])]
     tail = " If it is severe, sudden or getting worse, please go to Emergency or call 112."
     if not docs:
         return FlowResult(
@@ -505,7 +505,7 @@ def _consult_prompt(data: dict[str, Any]) -> tuple[str, str]:
     mode_word = {"video": "video", "phone": "phone", "in_person": "in-person"}[data["mode"]]
     return "confirm", (
         f"I will send {doc['full_name']} a {mode_word} consult request for "
-        f"{data['time_label']}, about: {data['topic']}. Shall I send it?"
+        f"{data['time_label']}, about {data['topic'].rstrip('?.! ')}. Shall I send it?"
     )
 
 
@@ -657,7 +657,7 @@ def _resolve_consult_doctor(
     if name:
         args["doctor_name"] = name
     dept = ent.department_or_specialisation or entities.get("department_or_specialisation")
-    if dept:
+    if dept and not name:  # a named doctor wins: "about my thyroid" is the topic, not a filter
         args["specialisation_or_department"] = dept
     if not args and flow["step"] == "doctor" and flow.get("asked") and len(text.split()) <= 4:
         args["doctor_name"] = text
@@ -677,13 +677,13 @@ def _resolve_consult_doctor(
             data_flow,
         )
     if len(docs) > 1:
-        data["candidates"] = [_doctor_dict(d) for d in docs[:3]]
+        data["candidates"] = [doctor_dict(d) for d in docs[:3]]
         names = ", ".join(f"{d['full_name']} ({d['specialisation']})" for d in docs[:3])
         return FlowResult(
             f"I found {names}. Which one would you like to talk to?",
             new_flow("consult", "choose_doctor", data),
         )
-    data["doctor"] = _doctor_dict(docs[0])
+    data["doctor"] = doctor_dict(docs[0])
     return None
 
 
@@ -727,7 +727,9 @@ def _message_prompt(data: dict[str, Any]) -> tuple[str, str]:
     if not data.get("body"):
         return "body", "What would you like to say? I will read it back before sending."
     target = (
-        data["doctor"]["full_name"] if data["queue"] == "doctor" else QUEUE_LABEL[data["queue"]]
+        data["doctor"]["full_name"]
+        if data["queue"] == "doctor"
+        else "the " + QUEUE_LABEL[data["queue"]]
     )
     return "confirm", f'I will send this to {target}: "{data["body"]}". Shall I send it?'
 
@@ -829,7 +831,7 @@ def _resolve_message_doctor(
         entry = fc.call("lookup_doctor_profile", {"doctor_name": name})
         docs = (entry.get("result") or {}).get("doctors") or []
         if len(docs) == 1:
-            data["doctor"] = _doctor_dict(docs[0])
+            data["doctor"] = doctor_dict(docs[0])
         return
     if re.search(r"\bmy doctor\b|\bthe doctor\b", text, re.I) or data.get("my_doctor"):
         entry = fc.call("get_patient_appointments", {})
@@ -1502,7 +1504,7 @@ def offer_followup(
                 entry = fc.call("lookup_doctor_profile", {"doctor_name": d["doctor_name"]})
                 docs = (entry.get("result") or {}).get("doctors") or []
                 if len(docs) == 1:
-                    seed = {"queue": "doctor", "doctor": _doctor_dict(docs[0]), "body": body}
+                    seed = {"queue": "doctor", "doctor": doctor_dict(docs[0]), "body": body}
             return message_prefilled(fc, seed)
         return None
     return None
@@ -1557,6 +1559,38 @@ def reask(fc: FlowContext, flow: dict[str, Any]) -> str:
     return offer or "Would you like me to go ahead with that?"
 
 
+_RECORD_WORDS = {
+    "lab": r"\b(reports?|results?|tests?|lab|blood work)\b",
+    "prescription": r"\b(prescriptions?|medicines?|medications?|tablets?|drugs?)\b",
+    "invoice": r"\b(bills?|invoices?|payments?|dues?|owe)\b",
+}
+_ALL_DOCS_RE = re.compile(
+    r"\b(all|every)\b.*\b(documents?|records?|papers?|files?|reports?)\b", re.IGNORECASE
+)
+
+
+def record_kinds(text: str) -> list[str]:
+    """Which records a request names: 'report and prescription', 'all my documents'."""
+    if _ALL_DOCS_RE.search(text):
+        return ["lab", "prescription", "invoice"]
+    return [k for k, rx in _RECORD_WORDS.items() if re.search(rx, text, re.IGNORECASE)]
+
+
+def records_bundle(fc: FlowContext, kinds: list[str]) -> FlowResult:
+    """Several records in one go: one short spoken line each, every card shown below."""
+    runners = {"lab": lab_results, "prescription": prescriptions, "invoice": bills}
+    parts = []
+    for k in kinds:
+        reply = runners[k](fc).reply
+        # Keep the facts, drop each section's own follow-up question.
+        parts.append(re.sub(r"\s*[^.?!]*\?\s*$", "", reply).strip())
+    return FlowResult(
+        " ".join(p for p in parts if p)
+        + " Everything is in the cards below, each with a Download PDF button."
+        " Is there anything you would like me to explain or send to your doctor?"
+    )
+
+
 def dispatch(
     intent: AgentIntent, fc: FlowContext, flow: dict[str, Any] | None, entities: dict[str, Any]
 ) -> FlowResult:
@@ -1602,6 +1636,8 @@ def dispatch(
         return read_messages(fc)
     if intent == AgentIntent.REPLY_CARE_MESSAGE:
         return reply_message(fc, flow, entities)
+    if intent in RECORD_INTENTS and len(record_kinds(text)) >= 2:
+        return records_bundle(fc, record_kinds(text))
     if intent == AgentIntent.CHECK_LAB_RESULTS:
         return lab_results(fc)
     if intent == AgentIntent.CHECK_PRESCRIPTIONS:
@@ -1614,6 +1650,10 @@ def dispatch(
         return billing_query(fc, flow, entities)
     return FlowResult("")
 
+
+RECORD_INTENTS = frozenset(
+    {AgentIntent.CHECK_LAB_RESULTS, AgentIntent.CHECK_PRESCRIPTIONS, AgentIntent.CHECK_BILLS}
+)
 
 CARE_INTENTS = frozenset(
     {

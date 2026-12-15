@@ -173,7 +173,7 @@ def test_b_readback_has_doctor_date_time_and_asks_for_confirmation(db_session: S
     text = reply.content
     assert "Dr. Ananya Rao" not in text
     assert "Dr. Vikram Mehta is available on Monday, 21 December at 2:00 PM" in text
-    assert "yes, book it" in text.lower() and "not booked" in text.lower()
+    assert "book it?" in text.lower() and "not booked" in text.lower()
     assert chat.appointments() == []
 
 
@@ -233,14 +233,14 @@ def test_d_confirm_is_idempotent_built_from_backend_and_updates_journey(
     reply = chat.say("yes, book it")
     appt = chat.appointments()[0]
     assert "INVENTED" not in reply.content
-    assert f"Appointment ID {str(appt.id)[:8]}" in reply.content
-    assert "status confirmed" in reply.content
+    assert "under Appointments" in reply.content
+    assert "is booked" in reply.content
     assert "Dr. Ananya Rao on Monday, 21 December at 2:00 PM" in reply.content
 
     # double confirm (text again) never creates a second appointment
     again = chat.say("yes")
     assert len(chat.appointments()) == 1
-    assert "already booked" in again.content and str(appt.id)[:8] in again.content
+    assert "already booked" in again.content
 
     # journey now exists, is at APPOINTMENT, and is bound to the conversation
     journey = db_session.scalars(select(PatientJourney)).one()

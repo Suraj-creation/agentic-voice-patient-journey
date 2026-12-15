@@ -30,6 +30,7 @@ from app.modules.journeys.router import router as journeys_router
 from app.modules.lab.router import router as lab_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.notifications.scheduler import notification_poll_loop
+from app.modules.observability.router import router as observability_router
 from app.modules.patients.router import router as patients_router
 from app.modules.pharmacy.router import router as pharmacy_router
 from app.modules.queue.router import router as queue_router
@@ -132,6 +133,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.include_router(assistant_router, prefix=api_prefix)
     app.include_router(rag_router, prefix=api_prefix)
     app.include_router(admin_router, prefix=api_prefix)
+    app.include_router(observability_router, prefix=api_prefix)
     app.include_router(care_router, prefix=api_prefix)
     app.include_router(lab_router, prefix=api_prefix)
     app.include_router(pharmacy_router, prefix=api_prefix)

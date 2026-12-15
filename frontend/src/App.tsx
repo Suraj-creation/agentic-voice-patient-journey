@@ -43,6 +43,7 @@ const AdminDashboardPage = lazy(() => import("@/features/staff/admin/AdminDashbo
 const AdminDirectoryPage = lazy(() => import("@/features/staff/admin/AdminDirectoryPage").then((m) => ({ default: m.AdminDirectoryPage })));
 const AdminUsersPage = lazy(() => import("@/features/staff/admin/AdminUsersPage").then((m) => ({ default: m.AdminUsersPage })));
 const AdminKnowledgePage = lazy(() => import("@/features/staff/admin/AdminKnowledgePage").then((m) => ({ default: m.AdminKnowledgePage })));
+const AdminTracesPage = lazy(() => import("@/features/staff/admin/AdminTracesPage").then((m) => ({ default: m.AdminTracesPage })));
 const AdminAuditPage = lazy(() => import("@/features/staff/admin/AdminAuditPage").then((m) => ({ default: m.AdminAuditPage })));
 const AdminSystemPage = lazy(() => import("@/features/staff/admin/AdminSystemPage").then((m) => ({ default: m.AdminSystemPage })));
 
@@ -123,6 +124,7 @@ export default function App() {
               <Route path="users" element={<AdminUsersPage />} />
               <Route path="knowledge" element={<AdminKnowledgePage />} />
               <Route path="audit" element={<AdminAuditPage />} />
+              <Route path="traces" element={<AdminTracesPage />} />
               <Route path="system" element={<AdminSystemPage />} />
             </Route>
           </Route>

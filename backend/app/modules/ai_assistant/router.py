@@ -123,6 +123,7 @@ def send_message(
         content=payload.content,
         llm_provider=provider,
         preferred_language=payload.language,
+        channel=payload.channel,
     )
     return ChatTurnResponse(
         conversation=_conversation_read(db, conv, current_user),

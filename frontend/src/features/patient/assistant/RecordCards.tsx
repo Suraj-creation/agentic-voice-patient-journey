@@ -17,7 +17,7 @@ function date(iso?: string | null): string {
 
 const inr = (n: number | undefined) => `INR ${(n ?? 0).toLocaleString("en-IN")}`;
 
-function DownloadButton({ kind, id }: { kind: DocumentKind; id: string }) {
+function DownloadButton({ kind, id, label = "Download PDF" }: { kind: DocumentKind; id: string; label?: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const run = async () => {
@@ -36,7 +36,7 @@ function DownloadButton({ kind, id }: { kind: DocumentKind; id: string }) {
       <Button
         variant="secondary"
         size="sm"
-        label="Download PDF"
+        label={label}
         icon={<Download className="h-4 w-4" aria-hidden="true" />}
         isLoading={busy}
         onClick={() => void run()}
@@ -67,7 +67,7 @@ function Card({ title, subtitle, status, children, footer }: {
         {status && <StatusBadge status={status} />}
       </div>
       {children}
-      <div className="mt-3">{footer}</div>
+      {footer && <div className="mt-3">{footer}</div>}
     </div>
   );
 }
@@ -178,6 +178,34 @@ function InvoiceCard({ inv, more }: { inv: Rec; more: number }) {
   );
 }
 
+function when(iso?: string | null): string {
+  const d = iso ? new Date(iso) : null;
+  return d && !Number.isNaN(d.getTime())
+    ? d.toLocaleString(undefined, { dateStyle: "full", timeStyle: "short", timeZone: "Asia/Kolkata" })
+    : "";
+}
+
+function AppointmentCard({ appts, title }: { appts: Rec[]; title: string }) {
+  return (
+    <Card title={title} footer={null}>
+      <ul className="divide-y divide-line">
+        {appts.map((a) => (
+          <li key={a.appointment_id} className="flex flex-wrap items-center justify-between gap-3 py-2">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-ink">{a.doctor_name ?? "Your doctor"}</p>
+              <p className="text-xs text-ink-3">{when(a.scheduled_at)}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <StatusBadge status={a.status} />
+              <DownloadButton kind="appointment" id={a.appointment_id} label="Download slip" />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 /** Cards for released records the assistant just looked up, built from its successful tool results. */
 export function RecordCards({ message }: { message: AIMessageRead }) {
   const ok = (message.tool_results_json ?? []).filter((t) => t.success) as Rec[];
@@ -189,12 +217,30 @@ export function RecordCards({ message }: { message: AIMessageRead }) {
   const labs = find("get_released_lab_results", "orders");
   const rxs = find("get_my_prescriptions", "prescriptions");
   const invs = find("get_my_invoices", "invoices");
-  if (!labs && !rxs && !invs) return null;
+  // A booking or a move just happened: one slip. A list: every upcoming visit.
+  const changed = ["confirm_appointment_booking", "reschedule_appointment"]
+    .map((n) => ok.find((t) => (t.tool ?? t.name) === n)?.result?.appointment)
+    .find(Boolean) as Rec | undefined;
+  const upcoming = (find("get_patient_appointments", "appointments") ?? []).filter((a) =>
+    ["confirmed", "pending"].includes(a.status),
+  );
+  const shown = (n: number) => Math.min(n, 3);
+  if (!labs && !rxs && !invs && !changed && upcoming.length === 0) return null;
   return (
     <>
-      {labs && <LabCard order={labs[0]} more={labs.length - 1} />}
-      {rxs && <RxCard rx={rxs[0]} more={rxs.length - 1} />}
-      {invs && <InvoiceCard inv={invs[0]} more={invs.length - 1} />}
+      {changed && <AppointmentCard appts={[changed]} title="Appointment confirmed" />}
+      {!changed && upcoming.length > 0 && (
+        <AppointmentCard appts={upcoming.slice(0, 5)} title="Your upcoming appointments" />
+      )}
+      {labs?.slice(0, shown(labs.length)).map((o, i) => (
+        <LabCard key={o.order_id ?? i} order={o} more={i === 0 ? labs.length - shown(labs.length) : 0} />
+      ))}
+      {rxs?.slice(0, shown(rxs.length)).map((r, i) => (
+        <RxCard key={r.prescription_id ?? i} rx={r} more={i === 0 ? rxs.length - shown(rxs.length) : 0} />
+      ))}
+      {invs?.slice(0, shown(invs.length)).map((v, i) => (
+        <InvoiceCard key={v.invoice_id ?? i} inv={v} more={i === 0 ? invs.length - shown(invs.length) : 0} />
+      ))}
     </>
   );
 }

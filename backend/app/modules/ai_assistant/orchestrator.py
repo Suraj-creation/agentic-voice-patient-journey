@@ -1,3 +1,5 @@
+import logging
+import time
 from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -55,9 +57,12 @@ from app.modules.appointments.service import AppointmentService
 from app.modules.auth.models import User, UserRole
 from app.modules.journeys.models import JourneyStatus
 from app.modules.journeys.service import JourneyService
+from app.modules.observability.service import TraceService
 from app.modules.patients.service import PatientService
 from app.modules.rag.embeddings.base import EmbeddingProvider
 from app.modules.rag.embeddings.factory import get_embedding_provider
+
+logger = logging.getLogger(__name__)
 
 
 class AssistantOrchestrator:
@@ -546,7 +551,9 @@ class AssistantOrchestrator:
         translation_provider: TranslationProvider | None = None,
         reference_now: datetime | None = None,
         speech_confidence: float | None = None,
+        channel: str = "text",
     ) -> tuple[AIConversation, AIMessage, AIMessage]:
+        started = time.perf_counter()
         AssistantOrchestrator._ensure_patient_caller(actor)
         conv = AssistantOrchestrator.get_conversation_for_actor(
             db, conversation_id=conversation_id, actor=actor
@@ -656,6 +663,17 @@ class AssistantOrchestrator:
             db.refresh(user_msg)
             db.refresh(assistant_msg)
             assistant_msg._activity_status = agent_out.activity_status  # type: ignore[attr-defined]
+            AssistantOrchestrator._record_trace(
+                db,
+                agent_out,
+                conv,
+                patient.id,
+                user_msg,
+                assistant_msg,
+                target_language,
+                channel == "voice" or speech_confidence is not None,
+                started,
+            )
             return conv, user_msg, assistant_msg
 
         final_text = agent_out.reply_text
@@ -733,7 +751,46 @@ class AssistantOrchestrator:
         db.refresh(user_msg)
         db.refresh(assistant_msg)
         assistant_msg._activity_status = agent_out.activity_status  # type: ignore[attr-defined]
+        AssistantOrchestrator._record_trace(
+            db,
+            agent_out,
+            conv,
+            patient.id,
+            user_msg,
+            assistant_msg,
+            target_language,
+            channel == "voice" or speech_confidence is not None,
+            started,
+        )
         return conv, user_msg, assistant_msg
+
+    @staticmethod
+    def _record_trace(
+        db: Session,
+        agent_out: Any,
+        conv: AIConversation,
+        patient_id: UUID,
+        user_msg: AIMessage,
+        assistant_msg: AIMessage,
+        language: str,
+        voice: bool,
+        started: float,
+    ) -> None:
+        try:
+            TraceService.record(
+                db,
+                agent_out=agent_out,
+                conversation_id=conv.id,
+                patient_id=patient_id,
+                user_message_id=user_msg.id,
+                assistant_message_id=assistant_msg.id,
+                language=language,
+                voice=voice,
+                latency_ms=round((time.perf_counter() - started) * 1000),
+            )
+        except Exception:
+            db.rollback()
+            logger.exception("agent_turn trace failed")
 
     @staticmethod
     def confirm_proposal(db: Session, *, proposal_id: UUID, actor: User) -> AIActionProposal:

@@ -209,7 +209,7 @@ describe("Care Assistant page", () => {
     fireEvent.keyDown(box, { key: "Enter" });
 
     expect(await screen.findByText("Working on it…")).toBeInTheDocument();
-    expect(api.assistant.sendMessage).toHaveBeenCalledWith("c1", { content: "Where is Cardiology?" });
+    expect(api.assistant.sendMessage).toHaveBeenCalledWith("c1", { content: "Where is Cardiology?", channel: "text" });
 
     await act(async () => resolveTurn(turn("Where is Cardiology?", "Cardiology is on Floor 2.")));
     expect(await screen.findByText("Cardiology is on Floor 2.")).toBeInTheDocument();
@@ -451,7 +451,7 @@ describe("Care Assistant page", () => {
       });
 
       await waitFor(() =>
-        expect(api.assistant.sendMessage).toHaveBeenCalledWith("c1", { content: "I have, uh. Um, knee pain." })
+        expect(api.assistant.sendMessage).toHaveBeenCalledWith("c1", { content: "I have, uh. Um, knee pain.", channel: "voice" })
       );
       expect(api.assistant.sendMessage).toHaveBeenCalledTimes(1);
     });
@@ -478,7 +478,7 @@ describe("Care Assistant page", () => {
       });
 
       await waitFor(() =>
-        expect(api.assistant.sendMessage).toHaveBeenCalledWith("c1", { content: "Where is Cardiology?" })
+        expect(api.assistant.sendMessage).toHaveBeenCalledWith("c1", { content: "Where is Cardiology?", channel: "voice" })
       );
       expect(await screen.findByText("Cardiology is on Floor 2.")).toBeInTheDocument();
       expect(screen.getByText("Looked up department locations")).toBeInTheDocument();
@@ -545,6 +545,7 @@ describe("Care Assistant page", () => {
     await waitFor(() =>
       expect(api.assistant.sendMessage).toHaveBeenCalledWith("c1", {
         content: "Book the 2:30 PM slot",
+        channel: "text",
       })
     );
   });

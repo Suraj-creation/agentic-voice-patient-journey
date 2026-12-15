@@ -97,6 +97,7 @@ describe("navigation structure", () => {
       "People",
       "Knowledge base",
       "Audit log",
+      "Agent traces",
       "System & data",
     ]);
   });
@@ -111,7 +112,7 @@ describe("navigation structure", () => {
     for (const role of ["receptionist", "nurse", "doctor", "pharmacist", "lab_technician", "billing"] as UserRole[]) {
       expect(filterNav(STAFF_NAV, role).some((g) => g.id === "admin")).toBe(false);
     }
-    expect(filterNav(STAFF_NAV, "admin").find((g) => g.id === "admin")?.items).toHaveLength(6);
+    expect(filterNav(STAFF_NAV, "admin").find((g) => g.id === "admin")?.items).toHaveLength(7);
   });
 
   it("keeps only unrestricted entries when the role is unknown", () => {

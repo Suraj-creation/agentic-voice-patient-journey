@@ -1,5 +1,7 @@
 import type {
   AdminOverview,
+  AgentTraceRead,
+  AgentTraceSummary,
   AdminUserRead,
   AppointmentAdminRead,
   AuditRead,
@@ -138,7 +140,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
-export type DocumentKind = "lab" | "prescription" | "invoice";
+export type DocumentKind = "lab" | "prescription" | "invoice" | "appointment";
 
 /** Fetch a PDF with the bearer header (never a token in the URL) and save it via a temporary link. */
 async function downloadDocument(kind: DocumentKind, id: string): Promise<void> {
@@ -484,7 +486,7 @@ export const api = {
       }),
     messages: (conversationId: string) =>
       request<AIMessageRead[]>(`/assistant/conversations/${conversationId}/messages`),
-    sendMessage: (conversationId: string, payload: { content: string }) =>
+    sendMessage: (conversationId: string, payload: { content: string; channel?: "text" | "voice" }) =>
       request<AIChatTurnResponse>(`/assistant/conversations/${conversationId}/messages`, {
         method: "POST",
         body: JSON.stringify(payload),
@@ -728,6 +730,16 @@ export const api = {
       const q = qs.toString();
       return request<AuditRead[]>(`/admin/audit${q ? `?${q}` : ""}`);
     },
+    traces: (params?: { limit?: number; intent?: string; outcome?: string; failed_only?: boolean }) => {
+      const qs = new URLSearchParams();
+      if (params?.limit) qs.set("limit", String(params.limit));
+      if (params?.intent) qs.set("intent", params.intent);
+      if (params?.outcome) qs.set("outcome", params.outcome);
+      if (params?.failed_only) qs.set("failed_only", "true");
+      const q = qs.toString();
+      return request<AgentTraceRead[]>(`/admin/traces${q ? `?${q}` : ""}`);
+    },
+    tracesSummary: () => request<AgentTraceSummary>("/admin/traces/summary"),
     system: () => request<SystemInfo>("/admin/system"),
     knowledge: {
       topics: () => request<KnowledgeTopicInfo[]>("/admin/knowledge/topics"),

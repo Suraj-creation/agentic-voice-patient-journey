@@ -15,6 +15,7 @@ from app.modules.followups.models import FollowUp
 from app.modules.journeys.models import JourneyEvent, PatientJourney
 from app.modules.lab.models import LabOrder, LabResult
 from app.modules.notifications.models import Notification
+from app.modules.observability.models import AgentTurnTrace
 from app.modules.patients.models import Patient
 from app.modules.pharmacy.models import Prescription
 from app.modules.queue.models import QueueEntry
@@ -53,4 +54,5 @@ __all__ = [
     "Invoice",
     "Payment",
     "AuditEvent",
+    "AgentTurnTrace",
 ]

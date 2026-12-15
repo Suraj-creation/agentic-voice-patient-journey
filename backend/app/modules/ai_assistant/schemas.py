@@ -35,6 +35,7 @@ class ConversationRead(BaseModel):
 class ChatMessageCreateRequest(BaseModel):
     content: str = Field(min_length=1, max_length=2000)
     language: str | None = Field(default=None, min_length=2, max_length=10)
+    channel: Literal["text", "voice"] = "text"  # for tracing only; never changes behaviour
 
 
 class ActionProposalRead(BaseModel):

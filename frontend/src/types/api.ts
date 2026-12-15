@@ -819,3 +819,40 @@ export interface KnowledgeDocumentContent extends KnowledgeDocInfo {
   topic: string;
   markdown: string;
 }
+
+export interface ToolOutcome {
+  tool: string;
+  success: boolean;
+  error_code: string | null;
+}
+
+export interface AgentTraceRead {
+  id: string;
+  created_at: string;
+  patient_id: string | null;
+  patient_name: string | null;
+  patient_code: string | null;
+  conversation_id: string | null;
+  channel: "text" | "voice";
+  language: string | null;
+  intent: string | null;
+  flow_type: string | null;
+  flow_step: string | null;
+  tools: ToolOutcome[];
+  tool_count: number;
+  failed_tool_count: number;
+  latency_ms: number;
+  outcome: string;
+  safety_flagged: boolean;
+}
+
+export interface AgentTraceSummary {
+  window_hours: number;
+  turns: number;
+  voice_share: number;
+  avg_latency_ms: number;
+  p95_latency_ms: number;
+  tool_failure_rate: number;
+  by_intent: Record<string, number>;
+  by_outcome: Record<string, number>;
+}

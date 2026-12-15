@@ -1,4 +1,5 @@
 import {
+  Activity,
   Banknote,
   Bell,
   BookOpen,
@@ -105,6 +106,7 @@ export const STAFF_NAV: NavGroup[] = [
       { to: "/staff/admin/users", label: "People", icon: UserCog, roles: ["admin"] },
       { to: "/staff/admin/knowledge", label: "Knowledge base", icon: BookOpen, roles: ["admin"] },
       { to: "/staff/admin/audit", label: "Audit log", icon: ScrollText, roles: ["admin"] },
+      { to: "/staff/admin/traces", label: "Agent traces", icon: Activity, roles: ["admin"] },
       { to: "/staff/admin/system", label: "System & data", icon: Database, roles: ["admin"] },
     ],
   },

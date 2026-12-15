@@ -86,6 +86,7 @@ class AppointmentSummaryItem(BaseModel):
     appointment_id: str
     patient_id: str
     doctor_id: str
+    doctor_name: str | None = None
     journey_id: str | None = None
     scheduled_at: str
     duration_minutes: int
@@ -146,6 +147,7 @@ def _to_appointment_item(appt: Appointment) -> AppointmentSummaryItem:
         appointment_id=str(appt.id),
         patient_id=str(appt.patient_id),
         doctor_id=str(appt.doctor_id),
+        doctor_name=appt.doctor.full_name if appt.doctor is not None else None,
         journey_id=str(appt.journey_id) if appt.journey_id else None,
         scheduled_at=_normalize_utc(appt.scheduled_at).isoformat(),
         duration_minutes=appt.duration_minutes,
