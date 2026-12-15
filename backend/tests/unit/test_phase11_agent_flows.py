@@ -820,3 +820,11 @@ def test_naming_a_team_with_a_symptom_answers_the_queue_question(world, chat: Ch
 def test_bare_booking_asks_for_the_problem_first(world, chat: Chat) -> None:
     reply = chat.say("book for Doctor")
     assert "What is the visit for" in reply
+
+
+def test_yes_send_it_confirms() -> None:
+    from app.agent.care_flows import yes_no
+
+    assert yes_no("Yes, send it") == "confirm"
+    assert yes_no("yes please submit it") == "confirm"
+    assert yes_no("yes but change the time") == "ambiguous"

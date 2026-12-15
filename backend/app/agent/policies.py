@@ -38,7 +38,7 @@ _CONFIRM_PHRASES_EN = (
 # Anything else ("yes, but make it 3 pm") is not a clean confirmation.
 _CONFIRM_FILLER = frozenset(
     "please thanks thank you book it confirm go ahead proceed that works is right "
-    "correct the appointment yes yeah yep sure i".split()
+    "correct the appointment yes yeah yep sure i send submit do request message reply".split()
 )
 _CONFIRM_PHRASES_INDIC = (
     "हाँ",
