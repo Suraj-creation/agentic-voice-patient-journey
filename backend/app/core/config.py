@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     AI_RATE_LIMIT_WINDOW_SECONDS: int = 60
     AGENT_MAX_STEPS: int = 6
     AGENT_TIMEZONE: str = "Asia/Kolkata"
+    DEMO_PATIENT_EMAIL: str = ""
 
     # Voice Processing Abstraction (STT / TTS independent of chat deployment)
     VOICE_PROVIDER: Literal["mock", "azure_openai", "openai", "azure_realtime"] = "mock"

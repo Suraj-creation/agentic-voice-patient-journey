@@ -196,7 +196,7 @@ describe("Care Assistant page", () => {
     expect(screen.getAllByRole("button", { name: /cardiologists|book an appointment|follow-up/i })).toHaveLength(3);
   });
 
-  it("sends typed text with Enter, shows working state, then the reply and its steps", async () => {
+  it("sends typed text with Enter and shows the reply without internal steps", async () => {
     let resolveTurn!: (t: AIChatTurnResponse) => void;
     vi.mocked(api.assistant.sendMessage).mockReturnValue(
       new Promise((r) => {
@@ -214,8 +214,8 @@ describe("Care Assistant page", () => {
     await act(async () => resolveTurn(turn("Where is Cardiology?", "Cardiology is on Floor 2.")));
     expect(await screen.findByText("Cardiology is on Floor 2.")).toBeInTheDocument();
     expect(screen.queryByText("Working on it…")).toBeNull();
-    expect(screen.getByText("Looked up department locations")).toBeInTheDocument();
-    expect(screen.getByText("2 steps completed")).toBeInTheDocument();
+    expect(screen.queryByText("Looked up department locations")).toBeNull();
+    expect(screen.queryByText("2 steps completed")).toBeNull();
   });
 
   it("does not send on Shift+Enter", async () => {
@@ -226,7 +226,7 @@ describe("Care Assistant page", () => {
     expect(api.assistant.sendMessage).not.toHaveBeenCalled();
   });
 
-  it("renders history with workflow events and a booking confirmation card", async () => {
+  it("shows the booking confirmation card while keeping workflow history out of chat", async () => {
     vi.mocked(api.assistant.messages).mockResolvedValue([
       msg({ id: "p1", sender: "patient", content: "Book a cardiologist" }),
       msg({
@@ -266,8 +266,9 @@ describe("Care Assistant page", () => {
     });
     renderPage();
 
-    expect(await screen.findByText("Understood: book an appointment")).toBeInTheDocument();
-    expect(screen.getByText("Waiting for your confirmation")).toBeInTheDocument();
+    expect(await screen.findByText("Confirm your appointment")).toBeInTheDocument();
+    expect(screen.queryByText("Understood: book an appointment")).toBeNull();
+    expect(screen.queryByText("Waiting for your confirmation")).toBeNull();
     expect(screen.getByText("Dr. Asha Rao")).toBeInTheDocument();
     expect(screen.getByText("Doctor")).toBeInTheDocument();
     expect(screen.getByText("Date")).toBeInTheDocument();
@@ -552,7 +553,7 @@ describe("Care Assistant page", () => {
         { timeout: 4000 },
       );
       expect(await screen.findByText("Cardiology is on Floor 2.")).toBeInTheDocument();
-      expect(screen.getByText("Looked up department locations")).toBeInTheDocument();
+      expect(screen.queryByText("Looked up department locations")).toBeNull();
 
       await waitFor(() => {
         const sent = FakePeerConnection.last!.dc.sent;

@@ -102,6 +102,21 @@ class LabService:
         return [patient_view(o) for o in orders if _released(o)]
 
     @staticmethod
+    def pending_test_names(db: Session, *, actor: User) -> list[str]:
+        patient = PatientService.resolve_patient_for_actor(
+            db, actor=actor, requested_patient_id=None
+        )
+        return list(
+            db.scalars(
+                select(LabOrder.test_name)
+                .where(
+                    LabOrder.patient_id == patient.id, LabOrder.status != LabOrderStatus.RELEASED
+                )
+                .order_by(LabOrder.created_at.desc())
+            )
+        )
+
+    @staticmethod
     def list_orders(
         db: Session,
         *,

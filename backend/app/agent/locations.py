@@ -1,6 +1,7 @@
 """Ground spoken directions in the same SQL room directory as the hospital map."""
 
 import re
+from collections import defaultdict
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -38,6 +39,32 @@ _EXPLICIT_DIRECTION = re.compile(
     r"what (?:floor|room|is on)|what's on|directions to|how (?:do|can) i (?:get to|reach|find))\b",
     re.I,
 )
+_FLOOR_LIST = re.compile(
+    r"\b(?:how many|list|show|what|which|all|tell me about)\b.{0,40}\bfloors\b", re.I
+)
+_ORDINALS = ("ground", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth")
+_FLOOR_NAMES = {
+    level: {
+        label.lower(),
+        f"floor {level}",
+        *([f"{_ORDINALS[level]} floor"] if 0 <= level < len(_ORDINALS) else []),
+    }
+    for level, label in FLOORS.items()
+}
+
+
+def requested_floor(text: str) -> int | None:
+    normalized = f" {normalize(text)} "
+    return next(
+        (
+            level
+            for level, names in _FLOOR_NAMES.items()
+            if any(f" {name} " in normalized for name in names)
+        ),
+        None,
+    )
+
+
 _STAGE_DESTINATIONS = {
     "ENQUIRY": "A-001",
     "APPOINTMENT": "A-003",
@@ -56,6 +83,8 @@ def is_navigation_request(question: str) -> bool:
         room_reference(question)
         or _EXPLICIT_DIRECTION.search(question)
         or _NEXT_STAGE.search(question)
+        or _FLOOR_LIST.search(question)
+        or requested_floor(question) is not None
     )
 
 
@@ -64,6 +93,12 @@ def room_block_followup(question: str, previous_question: str) -> str:
     previous = room_reference(previous_question)
     if block and previous and previous[0] is None:
         return f"Where is Room {block[1].upper()}-{previous[1]}?"
+    if re.search(r"\b(?:who|what|which)\b.*\b(?:there|that floor)\b", question, re.I):
+        floor = requested_floor(previous_question)
+        if floor is not None:
+            return re.sub(
+                r"\b(?:there|that floor)\b", f"on the {FLOORS[floor]}", question, flags=re.I
+            )
     return question
 
 
@@ -96,6 +131,50 @@ def location_reply(
     if not (has_location_cue(question) or is_navigation_request(question)):
         return None
     rooms = list_rooms(db)
+    floor = requested_floor(question)
+    if floor is not None and not room_reference(question):
+        floor_rooms = [room for room in rooms if room.floor == floor]
+        if floor_rooms:
+            consultants = doctors_by_room(db, floor_rooms)
+            departments = dict(db.execute(select(Department.id, Department.name)).all())
+            doctors_only = bool(
+                re.search(r"\b(?:doctors?|consultants?|specialists?)\b", question, re.I)
+            )
+            if doctors_only:
+                names = [
+                    f"{d.full_name} ({room.code})"
+                    for room in floor_rooms
+                    for d in consultants.get(room.code, [])
+                ]
+                return (
+                    f"Doctors listed on the {FLOORS[floor]}:\n"
+                    + "\n".join(f"• {name}" for name in names)
+                    if names
+                    else f"The directory has no consulting doctors on the {FLOORS[floor]}."
+                )
+            blocks: dict[str, list[str]] = defaultdict(list)
+            for room in floor_rooms:
+                if room.category != "consultation":
+                    name = (
+                        departments.get(room.department_id, room.name)
+                        if room.department_entry
+                        else room.name
+                    )
+                    blocks[room.block].append(f"{name} ({room.code})")
+            return f"On the {FLOORS[floor]}:\n" + "\n".join(
+                f"• Block {block} — {', '.join(entries)}"
+                for block, entries in sorted(blocks.items())
+            )
+    if _FLOOR_LIST.search(question):
+        departments = dict(db.execute(select(Department.id, Department.name)).all())
+        levels: dict[int, dict[str, None]] = defaultdict(dict)
+        for room in rooms:
+            name = departments.get(room.department_id) or room.name
+            levels[room.floor][name] = None
+        if levels:
+            return f"The directory covers {len(levels)} levels:\n" + "\n".join(
+                f"• {FLOORS[level]} — {', '.join(names)}" for level, names in sorted(levels.items())
+            )
     matches = match_rooms(question, rooms)
     if room_reference(question):
         if not matches and rooms:
@@ -181,29 +260,6 @@ def location_reply(
                 return f"Check your queue ticket and confirm your consultation room at {desk}."
         next_step = stage_directions(db, stage).strip()
         return next_step or None
-
-    for level, label in FLOORS.items():
-        names = {
-            label.lower(),
-            f"floor {level}",
-            {
-                0: "ground floor",
-                1: "first floor",
-                2: "second floor",
-                3: "third floor",
-                -1: "basement",
-            }.get(level, label.lower()),
-        }
-        if any(f" {name} " in text for name in names):
-            listed = [
-                room for room in rooms if room.floor == level and room.category != "consultation"
-            ]
-            if listed:
-                entries = ", ".join(f"{room.name} ({room.code})" for room in listed)
-                return (
-                    f"On the {label} you will find {entries}. "
-                    "The map shows all rooms on this floor."
-                )
 
     # Continue to support departments added to the directory independently of the demo map.
     for dept in db.scalars(select(Department).where(Department.is_active)).all():

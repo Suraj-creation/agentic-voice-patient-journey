@@ -65,6 +65,7 @@ class AppointmentService:
         target_date: date,
         doctor_id: UUID | None = None,
         department_id: UUID | None = None,
+        through_date: date | None = None,
     ) -> list[AvailableSlotRead]:
         doc_stmt = select(Doctor).where(Doctor.is_active.is_(True))
         if doctor_id is not None:
@@ -76,7 +77,9 @@ class AppointmentService:
             return []
 
         # target_date is a hospital-local calendar date; windows are hospital wall-clock times.
-        day_start, day_end = hospital_day_bounds_utc(target_date)
+        last_date = through_date or target_date
+        day_start, _ = hospital_day_bounds_utc(target_date)
+        _, day_end = hospital_day_bounds_utc(last_date)
         doctor_ids = [d.id for d in doctors]
 
         booked_rows = db.execute(
@@ -89,38 +92,38 @@ class AppointmentService:
         ).all()
         booked_set = {(row[0], _normalize_utc(row[1])) for row in booked_rows}
 
+        windows_by_day: dict[tuple[UUID, int], list[DoctorAvailability]] = {}
+        windows = db.scalars(
+            select(DoctorAvailability)
+            .where(DoctorAvailability.doctor_id.in_(doctor_ids), DoctorAvailability.is_available)
+            .order_by(DoctorAvailability.start_time.asc())
+        )
+        for window in windows:
+            windows_by_day.setdefault((window.doctor_id, window.day_of_week), []).append(window)
+
         now = _utcnow()
-        weekday = target_date.weekday()
         slots: list[AvailableSlotRead] = []
-        for doctor in doctors:
-            windows = db.scalars(
-                select(DoctorAvailability)
-                .where(
-                    DoctorAvailability.doctor_id == doctor.id,
-                    DoctorAvailability.day_of_week == weekday,
-                    DoctorAvailability.is_available.is_(True),
-                )
-                .order_by(DoctorAvailability.start_time.asc())
-            ).all()
-            for win in windows:
-                # Step in local wall-clock time, then convert each slot to a real UTC instant.
-                cursor = datetime.combine(target_date, win.start_time)
-                end_dt = datetime.combine(target_date, win.end_time)
-                step = timedelta(minutes=win.slot_duration_minutes)
-                while cursor + step <= end_dt:
-                    slot_utc = hospital_local_to_utc(target_date, cursor.time())
-                    if slot_utc > now and (doctor.id, slot_utc) not in booked_set:
-                        slots.append(
-                            AvailableSlotRead(
-                                doctor_id=doctor.id,
-                                doctor_name=doctor.full_name,
-                                department_id=doctor.department_id,
-                                scheduled_at=slot_utc,
-                                duration_minutes=win.slot_duration_minutes,
+        for offset in range((last_date - target_date).days + 1):
+            day = target_date + timedelta(days=offset)
+            for doctor in doctors:
+                for win in windows_by_day.get((doctor.id, day.weekday()), []):
+                    cursor = datetime.combine(day, win.start_time)
+                    end_dt = datetime.combine(day, win.end_time)
+                    step = timedelta(minutes=win.slot_duration_minutes)
+                    while cursor + step <= end_dt:
+                        slot_utc = hospital_local_to_utc(day, cursor.time())
+                        if slot_utc > now and (doctor.id, slot_utc) not in booked_set:
+                            slots.append(
+                                AvailableSlotRead(
+                                    doctor_id=doctor.id,
+                                    doctor_name=doctor.full_name,
+                                    department_id=doctor.department_id,
+                                    scheduled_at=slot_utc,
+                                    duration_minutes=win.slot_duration_minutes,
+                                )
                             )
-                        )
-                    cursor += step
-        return slots
+                        cursor += step
+        return sorted(slots, key=lambda slot: slot.scheduled_at) if through_date else slots
 
     @staticmethod
     def _validate_doctor_and_window(

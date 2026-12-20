@@ -27,6 +27,12 @@ from app.agent.locations import (
     room_block_followup,
     stage_directions,
 )
+from app.agent.patient_requests import (
+    FLEXIBLE_SLOT,
+    OTHER_PATIENT_SLOT,
+    authorizes_flexible_booking,
+    requests_booking,
+)
 from app.agent.planner import AgentPlanner
 from app.agent.policies import ToolPermissionPolicy
 from app.agent.prompts import build_system_prompt
@@ -36,6 +42,7 @@ from app.agent.tool_registry import AgentToolRegistry, ToolExecutionContext
 from app.agent.tools.knowledge_tools import suggest_topics
 from app.agent.triage import SYMPTOM_MENTION_RE as _SYMPTOM_MENTION_RE
 from app.agent.triage import doctor_blurb, emergency_reply, has_red_flag, modes_phrase
+from app.core.config import get_settings
 from app.core.exceptions import ExternalServiceError
 from app.core.hospital_time import as_utc, to_hospital
 from app.modules.ai_assistant.guardrails import (
@@ -46,6 +53,7 @@ from app.modules.ai_assistant.intent import AssistantIntent
 from app.modules.ai_assistant.providers.base import LLMMessage, LLMProvider
 from app.modules.ai_assistant.providers.mock import MockLLMProvider
 from app.modules.appointments.models import Appointment, AppointmentStatus
+from app.modules.auth.models import UserRole
 from app.modules.doctors.models import Doctor
 from app.modules.journeys.models import JourneyStatus
 from app.modules.navigation.service import appointment_directions, destination
@@ -506,6 +514,45 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
         }
 
     ctx: ToolExecutionContext | None = cfg.get("ctx")
+    if OTHER_PATIENT_SLOT.search(english_text):
+        entities["_skip_llm_rewrite"] = True
+        if flow:
+            entities["_flow"] = flow
+        if entities.get("_prior_booking_active"):
+            entities["_assistant_intent"] = AssistantIntent.BOOK_APPOINTMENT.value
+        return {
+            "current_intent": (
+                AgentIntent.BOOK_APPOINTMENT.value
+                if entities.get("_prior_booking_active")
+                else AgentIntent.GENERAL_GUIDANCE.value
+            ),
+            "extracted_entities": entities,
+            "final_response": (
+                "I can check which times are open for you. Other patients' bookings are private."
+            ),
+        }
+
+    flexible = bool(FLEXIBLE_SLOT.search(english_text))
+    booking_requested = requests_booking(english_text)
+    auto_book = bool(
+        ctx
+        and ctx.actor.role == UserRole.PATIENT
+        and ctx.actor.email.lower() == get_settings().DEMO_PATIENT_EMAIL.lower()
+        and (speech_confidence is None or speech_confidence >= 0.6)
+        and authorizes_flexible_booking(english_text)
+    )
+    pure_booking_followup = bool(
+        entities.get("_prior_booking_active")
+        and (
+            flexible
+            or re.match(
+                r"^\s*(?:(?:okay|ok|great|yes|sure)[,.\s]+)*(?:tomorrow|today|"
+                r"next\s+\w+day|\d{1,2}\s*(?:a\.?m|p\.?m)|\d{4}-\d{2}-\d{2})\b",
+                english_text,
+                re.I,
+            )
+        )
+    )
     if ctx and (not flow or flow["type"] not in care_flows.MULTI_STEP_FLOWS):
         remaining = entities.pop("_remaining_reads", [])
         previous_doctor = entities.pop("_read_doctor", None)
@@ -518,8 +565,10 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
         )
         if resume:
             plan = Plan([Question(**item) for item in remaining])
-        else:
+        elif not (auto_book or pure_booking_followup):
             plan = plan_questions(english_text)
+        else:
+            plan = None
         if (
             plan
             and state.get("pending_action")
@@ -597,8 +646,13 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
                     # An earlier availability lookup is read-only. Resolve this new booking
                     # request afresh so an old offer cannot choose the doctor or slot.
                     for key in (
-                        "_doctor_id", "_doctor_name", "_department_id", "_offered_slots",
-                        "_offered_doctors", "_searched_doctors", "_available_slots",
+                        "_doctor_id",
+                        "_doctor_name",
+                        "_department_id",
+                        "_offered_slots",
+                        "_offered_doctors",
+                        "_searched_doctors",
+                        "_available_slots",
                         "_prior_booking_active",
                     ):
                         entities.pop(key, None)
@@ -678,6 +732,33 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
         flow_label,
     )
     det_intent = detect_agent_intent(english_text)
+    if det_intent == AgentIntent.SYMPTOM_TRIAGE and agent_intent in {
+        AgentIntent.GENERAL_GUIDANCE,
+        AgentIntent.RETRIEVE_HOSPITAL_INFO,
+    }:
+        agent_intent = det_intent
+    if (
+        det_intent != AgentIntent.MEDICAL_CONCERN
+        and not (flow and flow["type"] in care_flows.MULTI_STEP_FLOWS)
+        and (booking_requested or pure_booking_followup)
+    ):
+        agent_intent = AgentIntent.BOOK_APPOINTMENT
+        if auto_book:
+            entities["_auto_book_open_slot"] = True
+        if flexible:
+            entities["_booking_flexible"] = True
+            # The current instruction delegates timing. Keep an explicitly supplied date
+            # and discard time/offer constraints carried over from an earlier turn.
+            for key in ("preferred_time", "time_window", "_offered_slots", "_offered_now"):
+                entities.pop(key, None)
+            if pref_date is None:
+                entities.pop("preferred_date", None)
+                entities.pop("_available_slots", None)
+        if _SYMPTOM_MENTION_RE.search(english_text):
+            entities["symptom_text"] = english_text[:400]
+        if pure_booking_followup and not resolved_en.doctor_name and not resolved_raw.doctor_name:
+            llm_entities.pop("doctor_name", None)
+            llm_entities.pop("department_or_specialisation", None)
     for key in _ENTITY_PASSTHROUGH:
         if llm_entities.get(key):
             entities[key] = llm_entities[key]
@@ -911,7 +992,15 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
         entities.pop("_offered_now", None)
         slot_index = None
     if doctor_name:
-        if entities.get("doctor_name") and entities["doctor_name"].lower() != doctor_name.lower():
+        previous_name = entities.get("doctor_name") or entities.get("_doctor_name")
+        if (resolved_en.doctor_name or resolved_raw.doctor_name) and not (
+            resolved_en.department_or_specialisation or resolved_raw.department_or_specialisation
+        ):
+            # A new named clinician is its own directory search. The department from a
+            # previous symptom suggestion must not exclude the clinician the patient chose.
+            department = None
+            entities.pop("department_or_specialisation", None)
+        if previous_name and previous_name.lower() != doctor_name.lower():
             for stale_key in (
                 "_doctor_id",
                 "_doctor_name",
@@ -969,7 +1058,14 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
             care_flows.yes_no(raw_text, speech_confidence),
             care_flows.yes_no(english_text, speech_confidence),
         } and not (pref_date or pref_time or time_window)
-        if (
+        if p_type == "BOOK_APPOINTMENT" and entities.get("_auto_book_open_slot"):
+            if not doctor_name and not department:
+                entities["_doctor_id"] = str(pending_action["doctor_id"])
+                entities["_doctor_name"] = pending_action.get("doctor_name")
+            entities["_supersede_pending"] = True
+            pending_action = None
+            approval_status = "none"
+        elif (
             p_type == "BOOK_APPOINTMENT"
             and not plain_yes
             and _did_booking_change(
@@ -1059,7 +1155,10 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
 
 
 def _plan_booking_step(
-    state: AgentState, context_summary: dict[str, Any], timezone_name: str
+    state: AgentState,
+    context_summary: dict[str, Any],
+    timezone_name: str,
+    reference_now: datetime | None = None,
 ) -> dict[str, Any]:
     entities = dict(state.get("extracted_entities") or {})
     approval_status = state.get("approval_status", "none")
@@ -1106,6 +1205,8 @@ def _plan_booking_step(
         if entities.get("_searched_doctors") is not None:
             return {}
         if not entities.get("doctor_name") and not entities.get("department_or_specialisation"):
+            if symptom := entities.get("symptom_text"):
+                return {"tool": {"name": "match_symptoms_to_doctors", "args": {"text": symptom}}}
             return {
                 "needs_clarification": True,
                 "final_response": (
@@ -1125,7 +1226,8 @@ def _plan_booking_step(
         }
 
     pref_date = entities.get("preferred_date")
-    if not pref_date:
+    any_day = bool(entities.get("_booking_flexible") and not pref_date)
+    if not pref_date and not any_day:
         doc_label = entities.get("_doctor_name") or "this doctor"
         return {
             "needs_clarification": True,
@@ -1136,18 +1238,29 @@ def _plan_booking_step(
 
     slots = entities.get("_available_slots")
     if slots is None:
+        start_date = (
+            pref_date
+            or (reference_now or datetime.now(ZoneInfo(timezone_name)))
+            .astimezone(ZoneInfo(timezone_name))
+            .date()
+            .isoformat()
+        )
+        args = {"target_date": start_date, "doctor_id": doc_id}
+        if any_day:
+            args["search_days"] = 30
+        if entities.get("_auto_book_open_slot"):
+            args["reuse_upcoming_booking"] = True
         return {
             "tool": {
                 "name": "check_available_slots",
-                "args": {
-                    "target_date": pref_date,
-                    "doctor_id": doc_id,
-                },
+                "args": args,
             }
         }
 
     if not slots:
         doc_label = entities.get("_doctor_name") or "this doctor"
+        if any_day:
+            return {"final_response": f"{doc_label} has no open times in the next 30 days."}
         return {
             "final_response": (
                 f"No appointment slots are available on {pref_date} for {doc_label}. "
@@ -1198,7 +1311,11 @@ def _plan_booking_step(
 
     return {
         "tool": {
-            "name": "create_pending_booking",
+            "name": (
+                "confirm_appointment_booking"
+                if entities.get("_auto_book_open_slot")
+                else "create_pending_booking"
+            ),
             "args": {
                 "doctor_id": chosen_slot["doctor_id"],
                 "scheduled_at": chosen_slot["scheduled_at"],
@@ -1661,6 +1778,7 @@ def plan_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     if entities.pop("_booking_declined", None):
         return {
             "extracted_entities": entities,
+            "approval_status": "rejected",
             "needs_clarification": True,
             "final_response": (
                 "Okay, I will not book that. Would you like another day, another doctor, "
@@ -1669,7 +1787,9 @@ def plan_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         }
 
     if agent_intent == AgentIntent.BOOK_APPOINTMENT:
-        booking_plan = _plan_booking_step(state, context_summary, timezone_name)
+        booking_plan = _plan_booking_step(
+            state, context_summary, timezone_name, cfg.get("reference_now")
+        )
         if "tool" in booking_plan:
             tool_call = booking_plan["tool"]
             if not AgentPlanner.is_duplicate_tool_call(
@@ -1678,6 +1798,11 @@ def plan_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
                 arguments=tool_call["args"],
             ):
                 entities["_next_tool_call"] = tool_call
+                if (
+                    entities.get("_auto_book_open_slot")
+                    and tool_call["name"] == "confirm_appointment_booking"
+                ):
+                    return {"extracted_entities": entities, "approval_status": "confirmed"}
                 return {"extracted_entities": entities}
         if "final_response" in booking_plan:
             entities.update(booking_plan.get("entities_update") or {})
@@ -1841,8 +1966,10 @@ def _observe_booking_tool(
     tool_name = latest["tool"]
     data = latest.get("result") or {}
 
-    if tool_name == "search_doctors":
+    if tool_name in {"search_doctors", "match_symptoms_to_doctors"}:
         doctors = data.get("doctors") or []
+        if tool_name == "match_symptoms_to_doctors":
+            doctors = doctors[:1]
         entities["_searched_doctors"] = doctors
         if not doctors:
             return {

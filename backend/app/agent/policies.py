@@ -112,6 +112,7 @@ class ToolPermissionPolicy:
             return "ambiguous"
 
         clean = re.sub(r"[.!?,।]+$", "", text.strip().lower())
+        clean = re.sub(r"^(?:oh|okay|ok)[,\s]+(?=(?:yes|yeah|yep)\b)", "", clean)
         if not clean:
             return "ambiguous"
 

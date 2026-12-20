@@ -9,6 +9,11 @@ from app.agent import care_flows
 from app.agent.entities import normalize_spoken_date_time, resolve_booking_entities
 from app.agent.intent import AgentIntent, detect_agent_intent
 from app.agent.locations import has_location_cue, is_navigation_request, location_reply
+from app.agent.patient_requests import (
+    asks_for_personal_report_status,
+    named_report_test,
+    requests_booking,
+)
 from app.agent.policies import ToolPermissionPolicy
 from app.agent.triage import has_symptom_cue, modes_phrase
 from app.core.hospital_time import format_hospital, to_hospital
@@ -43,6 +48,15 @@ _PORTAL_HELP = re.compile(
 _BOOK = re.compile(
     r"^(?:(?:please|can you|could you|i want to|i need to|i would like to)\s+)*"
     r"(?:book|schedule|reserve|make (?:me )?an appointment)\b",
+    re.I,
+)
+_FILLER_PREFIX = re.compile(
+    r"^(?:(?:okay|ok|oh|hello|great|no|well|so|um+|uh+|like)\b[\s,]+)+", re.I
+)
+_FRAGMENT = re.compile(
+    r"(?:i have|my name|can you (?:also )?(?:tell me|do that(?: for me)?)|"
+    r"could you (?:also )?tell me|can you help me|can you|could you|tell me|"
+    r"okay|ok|oh|hello|great|good|no|yes|yeah)",
     re.I,
 )
 _ACTION = re.compile(
@@ -93,14 +107,23 @@ def _parts(text: str) -> list[str]:
         re.sub(r"^(?:(?:and|also|then|plus) )+", "", s.strip(" ,.!?"), flags=re.I)
         for s in _BOUNDARY.split(normalize_spoken_date_time(text))
     ]
-    return [s for s in chunks if s and detect_agent_intent(s) != AgentIntent.SMALL_TALK]
+    parts = [_FILLER_PREFIX.sub("", chunk).strip(" ,.!?") for chunk in chunks]
+    return [
+        part
+        for part in parts
+        if part
+        and not _FRAGMENT.fullmatch(part)
+        and detect_agent_intent(part) != AgentIntent.SMALL_TALK
+    ]
 
 
 def _route(part: str, *, document_list: bool) -> list[str]:
     intent = detect_agent_intent(part)
     if intent == AgentIntent.MEDICAL_CONCERN:
         return ["clinical"]
-    if _BOOK.search(part) or _ACTION.search(part):
+    if asks_for_personal_report_status(part):
+        return ["lab_status"]
+    if requests_booking(part) or _BOOK.search(part) or _ACTION.search(part):
         return ["action"]
     if (
         re.search(r"\b(?:queue|ticket|position in line)\b", part, re.I)
@@ -111,11 +134,21 @@ def _route(part: str, *, document_list: bool) -> list[str]:
         return ["directions"]
     if re.search(r"\b(?:tell me about|profile of|details (?:for|about))\s+dr\.?\s", part, re.I):
         return ["doctor"]
-    if intent in {
-        AgentIntent.REQUEST_REFILL, AgentIntent.REQUEST_CONSULTATION, AgentIntent.MESSAGE_CARE_TEAM,
-        AgentIntent.UPDATE_PROFILE, AgentIntent.REGISTER_PATIENT, AgentIntent.CHECK_IN_VISIT,
-        AgentIntent.CANCEL_APPOINTMENT, AgentIntent.RESCHEDULE_APPOINTMENT,
-    } and not section_hint(part) and not _POLICY.search(part):
+    if (
+        intent
+        in {
+            AgentIntent.REQUEST_REFILL,
+            AgentIntent.REQUEST_CONSULTATION,
+            AgentIntent.MESSAGE_CARE_TEAM,
+            AgentIntent.UPDATE_PROFILE,
+            AgentIntent.REGISTER_PATIENT,
+            AgentIntent.CHECK_IN_VISIT,
+            AgentIntent.CANCEL_APPOINTMENT,
+            AgentIntent.RESCHEDULE_APPOINTMENT,
+        }
+        and not section_hint(part)
+        and not _POLICY.search(part)
+    ):
         return ["action"]
     if _AVAILABILITY.search(part) and not re.search(
         r"\b(?:parking|pharmacy|tests?|reports?|results?|wheelchair|rooms?|wi-fi)\b", part, re.I
@@ -207,6 +240,8 @@ def plan_questions(text: str) -> Plan | None:
         if not plan.questions:
             return None
         kind = plan.questions[0].kind
+        if kind == "lab_status":
+            return plan
         if _PORTAL_HELP.search(text):
             return plan
         if kind == "policy" and section_hint(text):
@@ -223,9 +258,19 @@ def plan_questions(text: str) -> Plan | None:
         _ACTION.search(q.text) or _BOOK.search(q.text) for q in actions
     ):
         return None
-    if len(actions) == 1 and _BOOK.search(actions[0].text):
+    if len(actions) == 1 and (_BOOK.search(actions[0].text) or requests_booking(actions[0].text)):
         plan.booking = actions[0].text
         plan.questions.remove(actions[0])
+    if (
+        not plan.booking
+        and any(q.kind == "triage" for q in plan.questions)
+        and all(
+            q.kind in {"policy", "triage"}
+            and (q.kind == "triage" or not section_hint(q.text) and not _POLICY.search(q.text))
+            for q in plan.questions
+        )
+    ):
+        return None
     return plan
 
 
@@ -273,7 +318,8 @@ class Answers:
         if kind == "lab":
             values = ", ".join(care_flows._result_line(r) for r in first["results"][:4])
             result = (
-                f"{first['test_name']} — {values}." if values
+                f"{first['test_name']} — {values}."
+                if values
                 else f"{first['test_name']}. See the released report."
             )
         elif kind == "prescription":
@@ -310,6 +356,32 @@ class Answers:
             result + " Use Download PDF on the record card."
             if kind != "appointment"
             else (result + " Use Download slip on the appointment card.")
+        )
+
+    def report_status(self, question: str) -> str:
+        data = self.call("get_released_lab_results", include_pending=True)
+        test = named_report_test(question)
+        orders = data["orders"]
+        pending = data.get("pending") or []
+        if test:
+            orders = [record for record in orders if test.lower() in record["test_name"].lower()]
+            pending = [name for name in pending if test.lower() in name.lower()]
+            self.flow.records[-1]["result"] = {**data, "orders": orders, "pending": pending}
+        ready = [
+            f"{record['test_name']} was released on {care_flows._fmt_date(record['released_at'])}."
+            for record in orders
+            if record.get("released_at")
+        ]
+        answer = []
+        if ready:
+            answer.append(" ".join(ready) + " You can download the PDFs below.")
+        if pending:
+            names = ", ".join(pending)
+            answer.append(f"Still pending: {names}. The lab hasn't posted a release date.")
+        return " ".join(answer) or (
+            f"I don't see a {test} report or pending test in your account."
+            if test
+            else "You don't have any lab reports or pending tests on file."
         )
 
     def status(self, tool: str) -> str:
@@ -482,6 +554,8 @@ class Answers:
 
     def answer(self, question: Question) -> tuple[str, str]:
         kind = question.kind
+        if kind == "lab_status":
+            return "Test results", self.report_status(question.text)
         if kind in _RECORDS:
             return _RECORDS[kind][0], self.records(kind)
         if kind in {"doctor", "triage", "slots"}:
@@ -495,8 +569,8 @@ class Answers:
         if kind == "action":
             self.partial = True
             return (
-                "Confirmation needed",
-                "Ask for this action separately so I can verify the details.",
+                "",
+                "Tell me which action you'd like to do first.",
             )
         if kind == "clinical":
             self.partial = True
@@ -512,7 +586,7 @@ class Answers:
     def run(self, plan: Plan) -> str:
         for index, question in enumerate(plan.questions):
             try:
-                label, answer = self.answer(question)
+                _, answer = self.answer(question)
             except BudgetReached:
                 self.remaining = plan.questions[index:]
                 self.partial = True
@@ -522,9 +596,13 @@ class Answers:
                 break
             except LookupUnavailable as error:
                 self.partial = True
-                label = _RECORDS.get(question.kind, ("Lookup",))[0]
                 answer = str(error)
-            self.sections.append(f"{len(self.sections) + 1}. {label}\n{answer}")
+                if plan.questions[index + 1 :] and not re.search(
+                    r"\b(?:what|where|when|which|how|who)\b", question.text, re.I
+                ):
+                    continue
+            if answer and answer not in self.sections:
+                self.sections.append(answer)
         return "\n\n".join(self.sections)
 
 

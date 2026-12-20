@@ -10,7 +10,7 @@ import { MapPin, SendHorizontal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, api } from "@/api/client";
-import type { AIConversationRead, AIMessageRead, VoiceConsentRead, WorkflowEvent } from "@/types/api";
+import type { AIConversationRead, AIMessageRead, VoiceConsentRead } from "@/types/api";
 
 import { ProposalCard } from "./assistant/ProposalCard";
 import { RecordCards } from "./assistant/RecordCards";
@@ -20,7 +20,6 @@ import {
   useRealtimeVoice,
 } from "./assistant/useRealtimeVoice";
 import { VoiceControls } from "./assistant/VoiceControls";
-import { WorkflowSteps } from "./assistant/WorkflowSteps";
 
 const STARTERS = ["Show me cardiologists", "I want to book an appointment", "When is my follow-up?"];
 
@@ -31,16 +30,13 @@ function formatTime(iso: string): string {
     : d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
-/** A confirmation step is only "waiting" while its proposal is still pending. */
-function settleEvents(msg: AIMessageRead): WorkflowEvent[] {
-  const events = msg.workflow_events ?? [];
-  const status = msg.action_proposal?.status;
-  if (!status || status === "pending") return events;
-  return events.flatMap((e): WorkflowEvent[] => {
-    if (e.status !== "waiting") return [e];
-    if (status === "executed" || status === "confirmed") return [{ ...e, status: "done" }];
-    return [];
+function patientReply(content: string): string {
+  // Older conversations stored headings and failed intermediate searches in the reply.
+  const plain = content.split(/\n\n+/).flatMap((part) => {
+    if (/^\d+\. Lookup\nI couldn't verify this from hospital information\.$/.test(part)) return [];
+    return [part.replace(/^\d+\. (Lookup|Confirmation needed|Hospital information|Doctor and department|Directions|Open times)\n/, "")];
   });
+  return plain.join("\n\n") || "Could you tell me which hospital service or record you need?";
 }
 
 function errorText(err: unknown, fallback: string): string {
@@ -73,7 +69,6 @@ export function AssistantChatPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [announce, setAnnounce] = useState("");
   const [busyProposalId, setBusyProposalId] = useState<string | null>(null);
-  const [stepsOpen, setStepsOpen] = useState<Record<string, boolean>>({});
 
   const [consent, setConsent] = useState<VoiceConsentRead | null>(null);
   const [consentOpen, setConsentOpen] = useState(false);
@@ -292,9 +287,6 @@ export function AssistantChatPage() {
 
   const banner = voice.error ?? error;
   const showWorking = working || voice.state === "processing";
-  const lastAssistantWithSteps = [...messages]
-    .reverse()
-    .find((m) => m.sender === "assistant" && settleEvents(m).length > 0)?.id;
   const voiceBusy = voice.state !== "idle";
 
   if (loading) {
@@ -378,21 +370,13 @@ export function AssistantChatPage() {
             if (msg.sender === "patient") {
               return <UserBubble key={msg.id} text={msg.content} />;
             }
-            const events = settleEvents(msg);
             const slots = msg.action_proposal ? [] : (msg.offered_slots ?? []);
             const sources = Array.from(new Set((msg.citations || []).map((c) => c.title)));
             const rooms = Array.from(new Set(msg.content.match(/\b[A-D]-(?:\d{3}|B\d{2})\b/g) ?? []));
+            const floor = msg.content.match(/^(?:On the|Doctors listed on the) (\d+)(?:st|nd|rd|th) Floor:/i)?.[1];
+            const campusDirectory = msg.content.startsWith("The directory covers ");
             return (
               <div key={msg.id} className="flex flex-col items-start gap-2">
-                {events.length > 0 && (
-                  <div className="w-full max-w-[34rem]">
-                    <WorkflowSteps
-                      events={events}
-                      isOpen={stepsOpen[msg.id] ?? msg.id === lastAssistantWithSteps}
-                      onOpenChange={(open) => setStepsOpen((s) => ({ ...s, [msg.id]: open }))}
-                    />
-                  </div>
-                )}
                 <div
                   className={`max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-bl-md border px-4 py-2.5 text-[15px] leading-relaxed text-slate-900 sm:max-w-[75%] ${
                     msg.safety_flagged ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-slate-50"
@@ -403,9 +387,16 @@ export function AssistantChatPage() {
                       <Badge variant="warning" label="Safety notice" />
                     </div>
                   )}
-                  {msg.content}
+                  {patientReply(msg.content)}
                 </div>
-                {rooms.length > 0 && (
+                {(floor || campusDirectory) && (
+                  <a href={floor ? "/hospital-map?floor=" + floor : "/hospital-map"}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50 px-2.5 py-1.5 text-xs font-semibold text-brand-800">
+                    <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                    {floor ? "View this floor on the map" : "Open hospital map"}
+                  </a>
+                )}
+                {!floor && !campusDirectory && rooms.length > 0 && (
                   <div className="flex max-w-[85%] flex-wrap gap-2 sm:max-w-[75%]">
                     {rooms.map((room) => (
                       <a key={room} href={`/hospital-map?room=${room}`}
@@ -416,9 +407,10 @@ export function AssistantChatPage() {
                   </div>
                 )}
                 {sources.length > 0 && (
-                  <Text type="supporting" size="sm">
-                    Sources: {sources.join(", ")}
-                  </Text>
+                  <details className="text-xs text-ink-3">
+                    <summary className="cursor-pointer">Hospital sources</summary>
+                    <p className="mt-1">{sources.join(", ")}</p>
+                  </details>
                 )}
                 <RecordCards message={msg} />
                 {slots.length > 0 && (

@@ -24,6 +24,8 @@ _PERSISTED_ENTITY_KEYS = (
     "_remaining_reads",
     "_read_doctor",
     "_read_service",
+    "_booking_open",
+    "_booking_flexible",
     "doctor_name",
     "department_or_specialisation",
     "preferred_date",
@@ -361,12 +363,14 @@ class AgentMemoryStore:
         """Recover unfinished booking entities from saved AgentExecutionState cleanly."""
         if state_row is None:
             return {}
-        if state_row.current_intent != AgentIntent.BOOK_APPOINTMENT.value:
+        raw = state_row.extracted_entities_json or {}
+        if state_row.current_intent != AgentIntent.BOOK_APPOINTMENT.value and not raw.get(
+            "_booking_open"
+        ):
             return {}
         if state_row.approval_status in {"executed", "rejected"}:
             return {}
 
-        raw = state_row.extracted_entities_json or {}
         recovered: dict[str, Any] = {"_prior_booking_active": True}
         for key in _PERSISTED_ENTITY_KEYS:
             if raw.get(key) is not None:
@@ -409,6 +413,17 @@ class AgentMemoryStore:
             for k in _PERSISTED_ENTITY_KEYS
             if extracted_entities.get(k) is not None
         }
+        if approval_status in {"executed", "rejected"} or extracted_entities.get(
+            "_booking_declined"
+        ):
+            clean_entities.pop("_booking_open", None)
+            clean_entities.pop("_booking_flexible", None)
+        elif current_intent == AgentIntent.BOOK_APPOINTMENT.value and (
+            clean_entities.get("_doctor_id")
+            or clean_entities.get("doctor_name")
+            or clean_entities.get("department_or_specialisation")
+        ):
+            clean_entities["_booking_open"] = True
         row = db.scalar(
             select(AgentExecutionState).where(
                 AgentExecutionState.conversation_id == conversation_id

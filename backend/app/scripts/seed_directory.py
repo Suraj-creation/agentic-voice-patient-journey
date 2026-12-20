@@ -82,6 +82,7 @@ DEPARTMENTS: list[tuple[str, str, str, str, list[str], bool]] = [
         "Block B, 1st floor",
         [
             "knee pain",
+            "leg pain",
             "joint pain",
             "back pain",
             "neck pain",
@@ -1531,6 +1532,10 @@ def seed(db: Session) -> dict[str, int]:
             if dept.floor_location in _LEGACY_DEPT_TEXT:
                 dept.floor_location = location
             _fill(dept, description=description, floor_location=location, symptom_keywords=keywords)
+            if code == "ORTHO" and dept.symptom_keywords == [
+                k for k in keywords if k != "leg pain"
+            ]:
+                dept.symptom_keywords = keywords
         depts[code] = dept
     db.flush()
 

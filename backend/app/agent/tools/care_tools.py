@@ -147,9 +147,14 @@ class LabResultsOutput(BaseModel):
     summary: str
     count: int
     orders: list[LabOrderItem]
+    pending: list[str] = Field(default_factory=list)
 
 
-def _handle_lab_results(ctx: ToolExecutionContext, _args: EmptyInput) -> LabResultsOutput:
+class LabResultsInput(BaseModel):
+    include_pending: bool = False
+
+
+def _handle_lab_results(ctx: ToolExecutionContext, args: LabResultsInput) -> LabResultsOutput:
     orders = LabService.released_for_patient(ctx.db, actor=ctx.actor)
     items = [
         LabOrderItem(
@@ -170,8 +175,12 @@ def _handle_lab_results(ctx: ToolExecutionContext, _args: EmptyInput) -> LabResu
         )
         for o in orders
     ]
+    pending = LabService.pending_test_names(ctx.db, actor=ctx.actor) if args.include_pending else []
     return LabResultsOutput(
-        summary=f"Found {len(items)} released result set(s).", count=len(items), orders=items
+        summary=f"Found {len(items)} released result set(s).",
+        count=len(items),
+        orders=items,
+        pending=pending,
     )
 
 
@@ -476,7 +485,7 @@ def build_care_tools() -> list[RegisteredTool]:
             "get_released_lab_results",
             "Read the patient's released lab results verbatim. Never interpret them.",
             "Checking released test results...",
-            EmptyInput,
+            LabResultsInput,
             LabResultsOutput,
             _handle_lab_results,
         ),

@@ -44,13 +44,14 @@ class Chat:
         self.conv = AssistantOrchestrator.create_or_resume_conversation(db, actor=user)
         self.last = None
 
-    def say(self, text: str) -> str:
+    def say(self, text: str, **kwargs) -> str:
         _c, _u, msg = AssistantOrchestrator.send_message(
             self.db,
             conversation_id=self.conv.id,
             actor=self.user,
             content=text,
             llm_provider=MockLLMProvider(),
+            **kwargs,
         )
         self.last = msg
         return msg.content
@@ -94,6 +95,81 @@ def _no_deflection(reply: str) -> None:
 
 def _doctor(db: Session, name: str) -> Doctor:
     return db.scalar(select(Doctor).where(Doctor.full_name == name))
+
+
+def test_demo_conversation_survives_noisy_speech_and_books_once(world, chat, monkeypatch):
+    from app.core.config import get_settings
+    from app.modules.appointments.models import Appointment, AppointmentStatus
+
+    monkeypatch.setenv("DEMO_PATIENT_EMAIL", chat.user.email)
+    get_settings.cache_clear()
+    reply = chat.say(
+        "Oh, hello. So, can you tell me, I have Nick in my pen. "
+        "หาวเกียรติใหม่เลยก็ไฟน a neck in my, like neck, a pain in my neck."
+    )
+    assert "neck pain" in reply.lower() and "Lookup" not in reply
+    assert "search_hospital_faq" not in chat.tools()
+    asks = "No, great. So like I have. I have to book an appointment, can you do that for me?"
+    assert "date and time" in chat.say(asks).lower()
+    reply = chat.say("Oh Related to pain in my legs.")
+    assert "Orthopedics" in reply and "swelling" not in reply
+    assert "Dr. Prakash Rangan" in chat.say("Okay, good book Dr. Prakash.")
+    assert "private" in chat.say("OK, who booked the 9 AM slot?")
+    reply = chat.say("Tomorrow. My name")
+    assert "Dr. Prakash Rangan" in reply and "registration" not in reply.lower()
+    # The user replaces the tentative day with a flexible instruction.
+    reply = chat.say(
+        "OK. Can you book now, do it book, whenever it is free, slot, at any day, "
+        "whenever it is available, book, just book."
+    )
+    assert "Dr. Prakash Rangan" in reply and "appointment is booked" in reply
+    assert "confirm_appointment_booking" in chat.tools()
+    assert "waiting" not in reply.lower()
+    assert "already booked" in chat.say("Oh yeah, sure, go ahead.").lower()
+    bookings = (
+        world["db"]
+        .scalars(select(Appointment).where(Appointment.patient_id == world["patient"].id))
+        .all()
+    )
+    assert len(bookings) == 1 and bookings[0].status == AppointmentStatus.CONFIRMED
+
+
+def test_any_open_slot_for_regular_account_still_needs_confirmation(world, chat):
+    from app.modules.appointments.models import Appointment
+
+    reply = chat.say("Please book Dr. Ananya Rao at any time, whichever is available.")
+    assert "Dr. Ananya Rao" in reply and "create_pending_booking" in chat.tools()
+    assert world["db"].scalar(select(Appointment)) is None
+
+
+def test_patient_report_status_uses_released_records_and_pending_status(world, chat):
+    order = LabOrder(
+        patient_id=world["patient"].id, test_name="Lipid profile", status=LabOrderStatus.RELEASED
+    )
+    order.results.append(LabResult(analyte="LDL", value="102", released_at=utc_now()))
+    pending = LabOrder(
+        patient_id=world["patient"].id, test_name="Vitamin D", status=LabOrderStatus.RESULTED
+    )
+    pending.results.append(LabResult(analyte="25-OH D", value="PRIVATE DRAFT"))
+    world["db"].add_all([order, pending])
+    world["db"].commit()
+
+    reply = chat.say("OK, great. Can you also tell me, is there any report that has been given to?")
+    assert "Lipid profile was released" in reply and "download the PDFs" in reply
+    assert "Vitamin D" in reply and "PRIVATE DRAFT" not in reply
+    assert chat.tools() == ["get_released_lab_results"]
+    reply = chat.say("When will I get my Vitamin D report?")
+    assert "Vitamin D" in reply and "release date" in reply and "Lipid" not in reply
+    assert not chat.last.tool_results_json[0]["result"]["orders"]
+
+
+def test_floor_inventory_and_followup_doctors(chat):
+    reply = chat.say("On second floor, what all things are there?")
+    assert "2nd Floor" in reply and "Cardiology" in reply and "A-202" in reply
+    reply = chat.say("What doctors are there?")
+    assert "Dr. Ananya Rao (A-204)" in reply and "2nd Floor" in reply
+    reply = chat.say("What are all the floors and departments in the hospital?")
+    assert "11 levels" in reply and "Basement B2" in reply and "Cardiology" in reply
 
 
 # ---- intent routing -------------------------------------------------------------------------
@@ -657,9 +733,7 @@ def test_mixed_policies_and_personal_reads_are_separate(chat: Chat) -> None:
 def test_multi_question_booking_is_only_a_proposal(world, chat: Chat) -> None:
     from app.modules.appointments.models import Appointment
 
-    availability = chat.say(
-        "Tell me about Dr. Ananya Rao. Is she available on 2026-12-28 at 9 am?"
-    )
+    availability = chat.say("Tell me about Dr. Ananya Rao. Is she available on 2026-12-28 at 9 am?")
     assert "09:00" in availability and "check_available_slots" in chat.tools()
     assert world["db"].scalar(select(Appointment)) is None
 
@@ -691,7 +765,9 @@ def test_scope_of_download_all_reports(chat: Chat) -> None:
     assert chat.tools() == ["get_released_lab_results"]
     reply = chat.say("Show all my documents")
     assert set(chat.tools()) == {
-        "get_released_lab_results", "get_my_prescriptions", "get_my_invoices",
+        "get_released_lab_results",
+        "get_my_prescriptions",
+        "get_my_invoices",
         "get_patient_appointments",
     }
     assert "no released test results" in reply and "Download PDF" not in reply
@@ -703,23 +779,29 @@ def test_personal_status_bundle(chat: Chat) -> None:
         "Show my notifications and my appointments."
     )
     assert set(chat.tools()) == {
-        "get_queue_position", "get_registration_status", "get_followup_schedule",
-        "get_patient_notifications", "get_patient_appointments",
+        "get_queue_position",
+        "get_registration_status",
+        "get_followup_schedule",
+        "get_patient_notifications",
+        "get_patient_appointments",
     }, response
 
 
 def test_chained_service_hours_and_download_help(chat: Chat) -> None:
-    answer = chat.say(
-        "Where is the pharmacy and when does it close? How do I download my reports?"
-    )
+    answer = chat.say("Where is the pharmacy and when does it close? How do I download my reports?")
     assert "A-011" in answer and "24 hours" in answer and "Download PDF" in answer
     assert "get_released_lab_results" not in chat.tools()
     assert len(chat.tools()) == 3
 
 
-@pytest.mark.parametrize("hours", [
-    "until what time is it open", "what time does it close", "when does it close",
-])
+@pytest.mark.parametrize(
+    "hours",
+    [
+        "until what time is it open",
+        "what time does it close",
+        "when does it close",
+    ],
+)
 def test_translated_location_and_hours_are_both_answered(chat: Chat, hours: str) -> None:
     reply = chat.say(f"Where is the pharmacy and {hours}?")
     assert "A-011" in reply and "24 hours" in reply
@@ -754,8 +836,10 @@ def test_translation_cannot_change_wing_or_room_number() -> None:
     from app.modules.ai_assistant.translation.safety import TranslationSafetyValidator
 
     check = TranslationSafetyValidator.validate(
-        source_text="Go to Room B-310.", translated_text="कक्ष A-310 पर जाएं।",
-        source_language="en", target_language="hi",
+        source_text="Go to Room B-310.",
+        translated_text="कक्ष A-310 पर जाएं।",
+        source_language="en",
+        target_language="hi",
     )
     assert not check.is_valid and check.reason == "room_code_mismatch"
 
@@ -1044,7 +1128,10 @@ def test_several_records_in_one_request(world, chat: Chat) -> None:
 
     assert record_kinds("download my report and prescription") == ["lab", "prescription"]
     assert record_kinds("give me all my documents") == [
-        "lab", "prescription", "invoice", "appointment",
+        "lab",
+        "prescription",
+        "invoice",
+        "appointment",
     ]
     reply = chat.say("show me my reports, prescriptions and bills")
     tools = chat.tools()

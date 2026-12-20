@@ -94,7 +94,13 @@ def has_symptom_cue(text: str) -> bool:
     if not _SYMPTOM_RE.search(text):
         return False
     words = re.findall(r"[a-z']+", text.lower())
-    return bool(_FIRST_PERSON_RE.search(text)) or len(words) <= 4
+    return (
+        bool(
+            _FIRST_PERSON_RE.search(text)
+            or re.search(r"\b(?:pain|ache|soreness|stiffness) in (?:my|our) \w+", text, re.I)
+        )
+        or len(words) <= 4
+    )
 
 
 def _years(doc: dict[str, Any]) -> str:

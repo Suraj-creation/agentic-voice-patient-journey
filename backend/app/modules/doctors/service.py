@@ -26,6 +26,11 @@ _SYMPTOM_SYNONYM_RE = re.compile(
     r"\b(head ?pain|pain in (?:my |the )?head|head (?:is )?(?:hurting|aching)|head hurts)\b",
     re.IGNORECASE,
 )
+_PAIN_LOCATION_RE = re.compile(
+    r"\b(?:pain|ache) in (?:my |the |both |one |left |right )*"
+    r"(neck|legs?|knees?|shoulders?|back|hips?|ankles?|wrists?)\b",
+    re.I,
+)
 
 
 def _tokens(text: str) -> list[str]:
@@ -57,7 +62,9 @@ def _score_terms(text_tokens: list[str], terms: list[str]) -> tuple[int, list[st
         if _contains(text_tokens, toks):
             score += 3 + len(toks)
             matched.append(term)
-        elif any(t in text_set for t in toks if t not in _GENERIC):
+        elif ("pain" not in text_set or "pain" in toks) and any(
+            t in text_set for t in toks if t not in _GENERIC
+        ):
             score += 1
             matched.append(term)
     return score, matched
@@ -180,7 +187,9 @@ class DoctorService:
 
         Keyword matching only: it routes to a speciality, it never infers a diagnosis.
         """
-        text_tokens = _tokens(_SYMPTOM_SYNONYM_RE.sub("headache", text))
+        text_tokens = _tokens(
+            _PAIN_LOCATION_RE.sub(r"\1 pain", _SYMPTOM_SYNONYM_RE.sub("headache", text))
+        )
         if not text_tokens:
             return []
         rows = db.execute(

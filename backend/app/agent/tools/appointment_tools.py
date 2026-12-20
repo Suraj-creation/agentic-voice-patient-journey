@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
@@ -40,6 +40,8 @@ class CheckAvailableSlotsInput(BaseModel):
     target_date: date
     doctor_id: UUID | None = None
     department_id: UUID | None = None
+    search_days: int = Field(default=1, ge=1, le=30)
+    reuse_upcoming_booking: bool = False
 
 
 class SlotItem(BaseModel):
@@ -161,11 +163,43 @@ def _to_appointment_item(appt: Appointment) -> AppointmentSummaryItem:
 def _handle_check_available_slots(
     ctx: ToolExecutionContext, args: CheckAvailableSlotsInput
 ) -> CheckAvailableSlotsOutput:
+    through_date = args.target_date + timedelta(days=args.search_days - 1)
+    if args.reuse_upcoming_booking and args.doctor_id and ctx.actor.role == UserRole.PATIENT:
+        existing = next(
+            (
+                a
+                for a in AppointmentService.list_for_actor(
+                    ctx.db,
+                    actor=ctx.actor,
+                    doctor_id=args.doctor_id,
+                    status_filter=AppointmentStatus.CONFIRMED,
+                )
+                if _normalize_utc(a.scheduled_at) > datetime.now(timezone.utc)
+                and args.target_date <= to_hospital(a.scheduled_at).date() <= through_date
+            ),
+            None,
+        )
+        if existing and existing.doctor:
+            return CheckAvailableSlotsOutput(
+                summary="Found your existing appointment with this doctor.",
+                target_date=args.target_date.isoformat(),
+                count=1,
+                slots=[
+                    SlotItem(
+                        doctor_id=str(existing.doctor_id),
+                        doctor_name=existing.doctor.full_name,
+                        department_id=str(existing.doctor.department_id),
+                        scheduled_at=_normalize_utc(existing.scheduled_at).isoformat(),
+                        duration_minutes=existing.duration_minutes,
+                    )
+                ],
+            )
     slots = AppointmentService.get_available_slots(
         ctx.db,
         target_date=args.target_date,
         doctor_id=args.doctor_id,
         department_id=args.department_id,
+        **({"through_date": through_date} if args.search_days > 1 else {}),
     )
     items = [
         SlotItem(
