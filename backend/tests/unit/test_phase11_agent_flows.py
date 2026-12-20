@@ -142,6 +142,19 @@ def test_any_open_slot_for_regular_account_still_needs_confirmation(world, chat)
     assert world["db"].scalar(select(Appointment)) is None
 
 
+def test_demo_can_book_from_the_stated_symptom_without_a_doctor_name(world, chat, monkeypatch):
+    from app.core.config import get_settings
+    from app.modules.appointments.models import Appointment
+
+    monkeypatch.setenv("DEMO_PATIENT_EMAIL", chat.user.email)
+    get_settings.cache_clear()
+    reply = chat.say("Please book any available appointment for my leg pain.")
+    appointment = world["db"].scalar(select(Appointment))
+    assert appointment and appointment.status.value == "confirmed"
+    assert appointment.doctor.department.code == "ORTHO"
+    assert "appointment is booked" in reply and "confirm_appointment_booking" in chat.tools()
+
+
 def test_patient_report_status_uses_released_records_and_pending_status(world, chat):
     order = LabOrder(
         patient_id=world["patient"].id, test_name="Lipid profile", status=LabOrderStatus.RELEASED

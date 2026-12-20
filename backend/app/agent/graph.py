@@ -726,7 +726,9 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
     agent_intent, llm_entities = _classify(
         # Free-text and confirm steps force the flow intent: skip the extra model round-trip.
         {**cfg, "llm_provider": None}
-        if flow is not None and flow["type"] in care_flows.MULTI_STEP_FLOWS and not choice_step
+        if auto_book or (
+            flow is not None and flow["type"] in care_flows.MULTI_STEP_FLOWS and not choice_step
+        )
         else cfg,
         english_text,
         flow_label,
