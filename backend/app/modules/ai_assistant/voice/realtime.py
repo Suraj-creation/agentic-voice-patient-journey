@@ -59,12 +59,11 @@ def build_realtime_session(settings: Settings) -> dict[str, Any]:
         "audio": {
             "input": {
                 "transcription": {"model": REALTIME_TRANSCRIPTION_MODEL},
-                # A sentence boundary alone cannot end a compound question.
-                # Allow a pause between clauses before committing the audio.
+                # Semantic VAD can finish turns even when a WebRTC sender stops
+                # transmitting silent frames. The browser groups adjacent transcripts.
                 "turn_detection": {
-                    "type": "server_vad",
-                    "prefix_padding_ms": 300,
-                    "silence_duration_ms": 1500,
+                    "type": "semantic_vad",
+                    "eagerness": "low",
                     "create_response": True,
                     "interrupt_response": True,
                 },

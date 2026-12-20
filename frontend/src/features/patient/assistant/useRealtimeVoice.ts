@@ -18,6 +18,7 @@ const FAILED_SPOKEN_REPLY =
   "Sorry, I could not complete that request just now. Please try again or type your message.";
 const READ_EXACTLY =
   "Read the hospital agent's reply to the patient exactly, word for word. Add nothing.";
+const SPEECH_CONTINUATION_MS = 1500;
 
 export class VoiceConsentRequiredError extends Error {}
 
@@ -55,6 +56,9 @@ export function useRealtimeVoice(conversationId: string | null, callbacks: Voice
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const epochRef = useRef(0);
   const pendingRef = useRef(0);
+  const speechActiveRef = useRef(false);
+  const lastSpeechStopRef = useRef(-Infinity);
+  const callRevisionRef = useRef(0);
   // Final transcripts not yet handed to the agent. Only these words ever reach the agent;
   // the realtime model's own tool-call text is just the trigger.
   const transcriptsRef = useRef<string[]>([]);
@@ -65,6 +69,8 @@ export function useRealtimeVoice(conversationId: string | null, callbacks: Voice
   const teardown = useCallback(() => {
     epochRef.current += 1;
     pendingRef.current = 0;
+    speechActiveRef.current = false;
+    lastSpeechStopRef.current = -Infinity;
     transcriptsRef.current = [];
     transcriptionFailedRef.current = false;
     audioPlayingRef.current = false;
@@ -133,21 +139,28 @@ export function useRealtimeVoice(conversationId: string | null, callbacks: Voice
       // Keep the queued transcript so the next turn carries the whole thought.
       return;
     }
-    // Act only on speech the transcriber actually heard. Wait briefly for this turn's
-    // transcript; with none, treat the turn as unclear so background noise can never
-    // become an instruction (e.g. a phantom "yes" confirming a booking).
-    for (let i = 0; i < 20 && !transcriptsRef.current.length && !transcriptionFailedRef.current; i++) {
+    const revision = ++callRevisionRef.current;
+    const patientMayContinue = () =>
+      speechActiveRef.current || performance.now() - lastSpeechStopRef.current < SPEECH_CONTINUATION_MS;
+    // The model can emit a complete tool call at a clause boundary even if the patient
+    // continues speaking. Let a later call take over the queued transcripts.
+    for (let i = 0; i < 80; i++) {
+      const waitingForTranscript =
+        i < 20 && !transcriptsRef.current.length && !transcriptionFailedRef.current;
+      const waitingForNextClause = transcriptsRef.current.length > 0 && patientMayContinue();
+      if (!waitingForTranscript && !waitingForNextClause) break;
       await new Promise((resolve) => setTimeout(resolve, 100));
-      if (epoch !== epochRef.current) return;
+      if (epoch !== epochRef.current || revision !== callRevisionRef.current) return;
     }
-    // A thought split across pauses arrives as several transcripts: send them together.
+    if (transcriptsRef.current.length && patientMayContinue()) return;
     const transcript = transcriptsRef.current.join(" ").trim();
+    const transcriptionFailed = transcriptionFailedRef.current;
     transcriptsRef.current = [];
     transcriptionFailedRef.current = false;
     const utterance = transcript;
 
     // Unclear when nothing was transcribed, or the model itself could not make out any words.
-    if (!transcript || !modelHeard) {
+    if (!transcript || !modelHeard || transcriptionFailed) {
       speakReply(callId, UNCLEAR_SPOKEN_REPLY);
       cbRef.current.onUnclear(transcript || utterance);
       setState("speaking");
@@ -174,11 +187,13 @@ export function useRealtimeVoice(conversationId: string | null, callbacks: Voice
   const handleEvent = (ev: RealtimeEvent, epoch: number) => {
     switch (ev.type) {
       case "input_audio_buffer.speech_started":
-        transcriptionFailedRef.current = false;
+        speechActiveRef.current = true;
         setUserSpeaking(true);
         setState((s) => (s === "speaking" ? "listening" : s));
         break;
       case "input_audio_buffer.speech_stopped":
+        speechActiveRef.current = false;
+        lastSpeechStopRef.current = performance.now();
         setUserSpeaking(false);
         break;
       case "conversation.item.input_audio_transcription.completed":

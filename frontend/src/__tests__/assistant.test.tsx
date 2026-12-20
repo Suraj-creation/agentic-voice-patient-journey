@@ -492,19 +492,24 @@ describe("Care Assistant page", () => {
       expect(api.assistant.sendMessage).not.toHaveBeenCalled();
     });
 
-    it("joins a thought split by a pause and ignores the interrupted call", async () => {
+    it("joins a thought split by a pause even when the first tool call was complete", async () => {
       vi.mocked(api.assistant.sendMessage).mockResolvedValue(turn("x", "For knee pain, Orthopedics can help."));
       renderPage();
       await screen.findByLabelText("Message");
       await startVoice();
 
+      emit({ type: "input_audio_buffer.speech_started" });
+      emit({ type: "input_audio_buffer.speech_stopped" });
       emit({ type: "conversation.item.input_audio_transcription.completed", transcript: "I have, uh." });
       emit({
         type: "response.function_call_arguments.done",
         name: "patient_agent_turn",
         call_id: "call-cut",
-        arguments: '{ "utterance": "I have', // truncated: the patient kept talking
+        arguments: JSON.stringify({ utterance: "I have, uh." }),
       });
+      expect(api.assistant.sendMessage).not.toHaveBeenCalled();
+      emit({ type: "input_audio_buffer.speech_started" });
+      emit({ type: "input_audio_buffer.speech_stopped" });
       emit({ type: "conversation.item.input_audio_transcription.completed", transcript: "Um, knee pain." });
       emit({
         type: "response.function_call_arguments.done",
@@ -514,7 +519,8 @@ describe("Care Assistant page", () => {
       });
 
       await waitFor(() =>
-        expect(api.assistant.sendMessage).toHaveBeenCalledWith("c1", { content: "I have, uh. Um, knee pain.", channel: "voice" })
+        expect(api.assistant.sendMessage).toHaveBeenCalledWith("c1", { content: "I have, uh. Um, knee pain.", channel: "voice" }),
+        { timeout: 4000 },
       );
       expect(api.assistant.sendMessage).toHaveBeenCalledTimes(1);
     });
@@ -528,6 +534,7 @@ describe("Care Assistant page", () => {
       await startVoice();
 
       emit({ type: "input_audio_buffer.speech_started" });
+      emit({ type: "input_audio_buffer.speech_stopped" });
       emit({
         type: "conversation.item.input_audio_transcription.completed",
         transcript: "Where is Cardiology?",
@@ -541,7 +548,8 @@ describe("Care Assistant page", () => {
       });
 
       await waitFor(() =>
-        expect(api.assistant.sendMessage).toHaveBeenCalledWith("c1", { content: "Where is Cardiology?", channel: "voice" })
+        expect(api.assistant.sendMessage).toHaveBeenCalledWith("c1", { content: "Where is Cardiology?", channel: "voice" }),
+        { timeout: 4000 },
       );
       expect(await screen.findByText("Cardiology is on Floor 2.")).toBeInTheDocument();
       expect(screen.getByText("Looked up department locations")).toBeInTheDocument();
