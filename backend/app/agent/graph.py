@@ -529,9 +529,7 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
         ):
             plan = None
         if plan:
-            if plan.booking and (
-                state.get("pending_action") or entities.get("_prior_booking_active")
-            ):
+            if plan.booking and state.get("pending_action"):
                 plan.questions.append(Question("action", plan.booking))
                 plan.booking = None
             fc = care_flows.FlowContext(
@@ -596,6 +594,14 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
                     booking = resolve_booking_entities(
                         plan.booking, timezone_name=timezone_name, reference_now=reference_now
                     )
+                    # An earlier availability lookup is read-only. Resolve this new booking
+                    # request afresh so an old offer cannot choose the doctor or slot.
+                    for key in (
+                        "_doctor_id", "_doctor_name", "_department_id", "_offered_slots",
+                        "_offered_doctors", "_searched_doctors", "_available_slots",
+                        "_prior_booking_active",
+                    ):
+                        entities.pop(key, None)
                     entities.update(
                         _assistant_intent=AssistantIntent.BOOK_APPOINTMENT.value,
                         _read_summary=reply,

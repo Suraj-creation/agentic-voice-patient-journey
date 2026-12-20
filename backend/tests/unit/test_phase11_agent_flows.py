@@ -657,6 +657,12 @@ def test_mixed_policies_and_personal_reads_are_separate(chat: Chat) -> None:
 def test_multi_question_booking_is_only_a_proposal(world, chat: Chat) -> None:
     from app.modules.appointments.models import Appointment
 
+    availability = chat.say(
+        "Tell me about Dr. Ananya Rao. Is she available on 2026-12-28 at 9 am?"
+    )
+    assert "09:00" in availability and "check_available_slots" in chat.tools()
+    assert world["db"].scalar(select(Appointment)) is None
+
     reply = chat.say(
         "Where is the pharmacy? Book me with Dr. Ananya Rao on Dec. 28, 2026 at 9 a.m."
     )
