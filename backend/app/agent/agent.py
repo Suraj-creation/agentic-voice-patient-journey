@@ -90,14 +90,6 @@ _DROPPED_LABEL = {
 }
 
 
-def _relay_note(new: list[Any]) -> str:
-    """The same news as a side note, for replies that already end with their own question."""
-    last = new[-1]
-    who = last.author_name or last.author_role.replace("_", " ")
-    what = "a new message" if len(new) == 1 else f"{len(new)} new messages"
-    return f'(Also, you have {what} from {who}. Just say "read my messages" when you are ready.)'
-
-
 def _recover_prior_booking_entities(prior_messages: list[AIMessage]) -> dict[str, Any]:
     """Recover carried-over booking entities from incomplete recent turns (Scenario C)."""
     if not prior_messages:
@@ -295,24 +287,15 @@ class PatientJourneyAgent:
             announced = [*announced, *(str(m.message_id) for m in new_unread)]
         elif (
             new_unread
+            and agent_intent_now in _CHATTY_INTENTS
             and not final_state.get("safety_flagged")
             and final_approval not in {"awaiting_confirmation", "confirmed"}
             and active_pending is None
             and not final_entities.get("_flow")
             and reply_text
         ):
-            open_question = (
-                final_state.get("needs_clarification")
-                or final_entities.get("_offered_slots")
-                or reply_text.rstrip().endswith("?")
-            )
-            if open_question and agent_intent_now not in _CHATTY_INTENTS:
-                # The reply already asks something: answering "yes" must answer that question,
-                # so the new message is mentioned after it, with no competing offer.
-                reply_text = f"{reply_text} {_relay_note(new_unread)}"
-            else:
-                reply_text = f"{_relay_line(new_unread)} {reply_text}"
-                final_entities["_flow"] = care_flows.new_flow("read_offer", "offer", {})
+            reply_text = f"{_relay_line(new_unread)} {reply_text}"
+            final_entities["_flow"] = care_flows.new_flow("read_offer", "offer", {})
             announced = [*announced, *(str(m.message_id) for m in new_unread)]
         dropped = final_entities.pop("_flow_dropped", None)
         if dropped and reply_text:

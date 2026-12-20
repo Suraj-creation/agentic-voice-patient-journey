@@ -2102,9 +2102,9 @@ def _observe_booking_tool(
                 "current_journey_stage": "APPOINTMENT",
                 "journey_id": appt.get("journey_id") or state.get("journey_id"),
                 "final_response": (
-                    f"{prefix}: {where}.{visit_directions} You will find it under Appointments. "
-                    + (f"On arrival, check in first at {check_in}. " if check_in else "")
-                    + "Is there anything else I can help you with?"
+                    f"{prefix} with {where}.{visit_directions}"
+                    + (f" On arrival, check in at {check_in}." if check_in else "")
+                    + " You can find it under Appointments."
                 ),
             }
         entities.pop("_available_slots", None)

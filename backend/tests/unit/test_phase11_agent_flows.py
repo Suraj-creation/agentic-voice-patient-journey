@@ -156,6 +156,7 @@ def test_demo_can_book_from_the_stated_symptom_without_a_doctor_name(world, chat
 
 
 def test_patient_report_status_uses_released_records_and_pending_status(world, chat):
+    _staff_message(world)
     order = LabOrder(
         patient_id=world["patient"].id, test_name="Lipid profile", status=LabOrderStatus.RELEASED
     )
@@ -170,6 +171,7 @@ def test_patient_report_status_uses_released_records_and_pending_status(world, c
     reply = chat.say("OK, great. Can you also tell me, is there any report that has been given to?")
     assert "Lipid profile was released" in reply and "download the PDFs" in reply
     assert "Vitamin D" in reply and "PRIVATE DRAFT" not in reply
+    assert "Want me to read it" not in reply
     assert chat.tools() == ["get_released_lab_results"]
     reply = chat.say("When will I get my Vitamin D report?")
     assert "Vitamin D" in reply and "release date" in reply and "Lipid" not in reply
