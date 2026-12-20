@@ -229,6 +229,13 @@ def _resolve_day_month(
     return candidate
 
 
+def normalize_spoken_date_time(text: str) -> str:
+    """Normalize punctuation in common speech-to-text date and time formats."""
+    text = re.sub(r"\b([ap])\.m\.?", r"\1m", text, flags=re.IGNORECASE)
+    months = "|".join(month for month in MONTH_MAP if len(month) <= 4)
+    return re.sub(rf"\b({months})\.(?=\s+\d{{1,2}}\b)", r"\1", text, flags=re.IGNORECASE)
+
+
 def resolve_booking_entities(
     text: str,
     *,
@@ -241,7 +248,7 @@ def resolve_booking_entities(
     today_local = now_local.date()
 
     # Speech transcripts often say "2 p.m." / "10 a.m."
-    clean = re.sub(r"\b([ap])\.m\.?", r"\1m", text.strip(), flags=re.IGNORECASE)
+    clean = normalize_spoken_date_time(text.strip())
     lower = clean.lower()
     lang = detect_language(clean)
 

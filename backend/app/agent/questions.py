@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from app.agent import care_flows
-from app.agent.entities import resolve_booking_entities
+from app.agent.entities import normalize_spoken_date_time, resolve_booking_entities
 from app.agent.intent import AgentIntent, detect_agent_intent
 from app.agent.locations import has_location_cue, is_navigation_request, location_reply
 from app.agent.policies import ToolPermissionPolicy
@@ -91,7 +91,7 @@ class Plan:
 def _parts(text: str) -> list[str]:
     chunks = [
         re.sub(r"^(?:(?:and|also|then|plus) )+", "", s.strip(" ,.!?"), flags=re.I)
-        for s in _BOUNDARY.split(text)
+        for s in _BOUNDARY.split(normalize_spoken_date_time(text))
     ]
     return [s for s in chunks if s and detect_agent_intent(s) != AgentIntent.SMALL_TALK]
 
@@ -272,7 +272,10 @@ class Answers:
         first = rows[0]
         if kind == "lab":
             values = ", ".join(care_flows._result_line(r) for r in first["results"][:4])
-            result = f"{first['test_name']} — {values or 'See the released report.'}"
+            result = (
+                f"{first['test_name']} — {values}." if values
+                else f"{first['test_name']}. See the released report."
+            )
         elif kind == "prescription":
             result = " ".join(
                 f"{', '.join(care_flows._rx_item(i) for i in rx['items'])}. "
@@ -285,7 +288,8 @@ class Answers:
         elif kind == "invoice":
             due = [r for r in rows if r["status"] in {"unpaid", "partially_paid"}]
             total = sum(r["patient_due"] for r in due)
-            result = f"You owe {total:,} rupees across {len(due)} outstanding bills."
+            noun = "bill" if len(due) == 1 else "bills"
+            result = f"You owe {total:,} rupees across {len(due)} outstanding {noun}."
             if due and (desk := destination(self.flow.ctx.db, "A-012")):
                 result += f" Pay at {desk}."
         else:
