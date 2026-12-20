@@ -666,7 +666,7 @@ def test_multi_question_booking_is_only_a_proposal(world, chat: Chat) -> None:
     reply = chat.say("Yes, confirm and where is billing?")
     assert "A-012" in reply and "confirm_appointment_booking" not in chat.tools()
     assert world["db"].scalar(select(Appointment)) is None
-    assert "is booked" in chat.say("Yes, book it.")
+    assert "is booked" in chat.say("Yes. Book it.")
 
 
 def test_emergency_preempts_planned_reads(chat: Chat) -> None:

@@ -130,6 +130,16 @@ class ToolPermissionPolicy:
         if any(phrase in text for phrase in _REJECT_PHRASES_INDIC):
             return "reject"
 
+        # Transcription can insert a sentence break inside an otherwise explicit approval.
+        if re.fullmatch(
+            r"(?:yes|yeah|yep)[.!]\s+(?:please\s+)?"
+            r"(?:book it|confirm(?: it| the appointment)?|go ahead|send it|proceed)",
+            clean,
+        ):
+            return "confirm"
+        if re.search(r"\d", clean):
+            return "ambiguous"
+
         for phrase in _CONFIRM_PHRASES_EN:
             if clean == phrase or clean.startswith((f"{phrase},", f"{phrase} ")):
                 rest = re.findall(r"[a-z']+", clean[len(phrase) :])
