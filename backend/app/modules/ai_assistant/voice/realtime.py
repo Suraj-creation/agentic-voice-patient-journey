@@ -59,11 +59,12 @@ def build_realtime_session(settings: Settings) -> dict[str, Any]:
         "audio": {
             "input": {
                 "transcription": {"model": REALTIME_TRANSCRIPTION_MODEL},
-                # Semantic VAD with low eagerness waits out "I have... wait..." instead of
-                # splitting a hesitant sentence into separate turns.
+                # A sentence boundary alone cannot end a compound question.
+                # Allow a pause between clauses before committing the audio.
                 "turn_detection": {
-                    "type": "semantic_vad",
-                    "eagerness": "low",
+                    "type": "server_vad",
+                    "prefix_padding_ms": 300,
+                    "silence_duration_ms": 1500,
                     "create_response": True,
                     "interrupt_response": True,
                 },
