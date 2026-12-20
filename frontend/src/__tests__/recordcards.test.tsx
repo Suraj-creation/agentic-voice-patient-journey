@@ -70,6 +70,45 @@ describe("RecordCards", () => {
     fireEvent.click(screen.getAllByRole("button", { name: /download pdf/i })[0]);
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not download");
   });
+
+  it("exposes every document from one turn, including older reports", async () => {
+    vi.mocked(api.documents.download).mockResolvedValue(undefined);
+    const entries = [
+      {
+        tool: "get_released_lab_results",
+        success: true,
+        result: { orders: Array.from({ length: 5 }, (_, i) => ({
+          order_id: "lab-" + i, test_name: "Report " + i, results: [],
+        })) },
+      },
+      { tool: "get_my_prescriptions", success: true, result: { prescriptions: [
+        { prescription_id: "rx", items: [{ drug: "Demo medicine" }], status: "ready" },
+      ] } },
+      { tool: "get_my_invoices", success: true, result: { invoices: [
+        { invoice_id: "bill", total: 500, patient_due: 200, insurance_covered: 300, status: "unpaid" },
+      ] } },
+      { tool: "get_patient_appointments", success: true, result: { appointments: [
+        { appointment_id: "visit", doctor_name: "Dr. Test", location: "Room A-204", status: "confirmed" },
+      ] } },
+    ];
+    render(
+      <Theme theme={neutralTheme} mode="light">
+        <RecordCards message={{ ...message, tool_results_json: entries }} />
+      </Theme>
+    );
+    expect(screen.getByText("Room A-204")).toBeInTheDocument();
+    expect(screen.queryByText("Report 4")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all 5 reports" }));
+    expect(screen.getByText("Report 4")).toBeInTheDocument();
+    for (const button of screen.getAllByRole("button", { name: /Download (PDF|slip)/i })) {
+      fireEvent.click(button);
+    }
+    await waitFor(() => expect(api.documents.download).toHaveBeenCalledTimes(8));
+    expect(api.documents.download).toHaveBeenCalledWith("appointment", "visit");
+    expect(api.documents.download).toHaveBeenCalledWith("prescription", "rx");
+    expect(api.documents.download).toHaveBeenCalledWith("invoice", "bill");
+    expect(api.documents.download).toHaveBeenCalledWith("lab", "lab-4");
+  });
 });
 
 describe("RecordCards appointments", () => {

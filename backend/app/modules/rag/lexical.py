@@ -8,12 +8,42 @@ _STOP = frozenset(
     "a an and are as at be but by can could did do does for from get give had has have how i if in "
     "into is it its me my of on or our please should so tell than that the their them there these "
     "this to up us was we were what when where which who whom why will with would you your about "
-    "any need want know like also just much many some am happen happens".split()
+    "any need want know like also just much many some am happen happens "
+    "explain show able required needed bring".split()
 )
 
 _SYNONYMS = {
     "timing": "hour",
     "timings": "hour",
+    "opening": "hour",
+    "opens": "hour",
+    "closing": "hour",
+    "closes": "hour",
+    "close": "hour",
+    "visiting": "visit",
+    "visitors": "visit",
+    "register": "registration",
+    "registering": "registration",
+    "paperwork": "document",
+    "papers": "document",
+    "id": "identification",
+    "elevator": "lift",
+    "elevators": "lift",
+    "chemist": "pharmacy",
+    "dispensary": "pharmacy",
+    "laboratory": "lab",
+    "park": "parking",
+    "cancel": "cancellation",
+    "cancelled": "cancellation",
+    "reimburse": "reimbursement",
+    "deliver": "delivery",
+    "complaint": "complain",
+    "complaints": "complain",
+    "grievance": "complain",
+    "pay": "payment",
+    "paying": "payment",
+    "paid": "payment",
+    "labs": "lab",
     "open": "hour",
     "visitor": "visit",
     "located": "location",
@@ -60,11 +90,55 @@ def _stem(tok: str) -> str:
 
 def tokenize(text: str) -> list[str]:
     out = []
-    for raw in re.findall(r"[a-z0-9]+", text.lower()):
+    normalized = re.sub(r"\bwi[\s-]?fi\b", "wifi", text.lower())
+    for raw in re.findall(r"[a-z0-9]+", normalized):
         if raw in _STOP or len(raw) < 2:
             continue
         out.append(_stem(raw))
     return out
+
+
+# Project common patient phrases onto the vocabulary of the approved section headings.
+# Only the expanded text is searched. Facts and times always come from the indexed content.
+_SECTION_QUERIES = [
+    (
+        r"\b(?:upi|cheques?|debit cards?|credit cards?|net banking|payment methods?)\b",
+        "payment methods",
+    ),
+    (
+        r"\b(?:cashless|insurance)\b.*\b(?:documents?|bring|paperwork|planned admission)\b|"
+        r"\b(?:bring|documents?|paperwork)\b.*\bcashless\b",
+        "cashless process for planned admissions",
+    ),
+    (
+        r"\b(?:who|others?)\b.*\b(?:access|see|read|view)\b.*\b(?:records?|information|data)\b",
+        "who can see your information",
+    ),
+    (
+        r"\b(?:how long|turnaround|when|how soon)\b.*\b(?:lab|blood|test|scan|report)\b.*"
+        r"\b(?:reports?|results?|take|ready)\b",
+        "report turnaround",
+    ),
+    (
+        r"\b(?:when|timings?|hours?)\b.*\b(?:blood|urine|samples?|collection)\b",
+        "sample collection hours",
+    ),
+    (
+        r"\b(?:file|make|submit|raise|register)\b.*\b(?:grievance|complaint|feedback)\b",
+        "give feedback or complain",
+    ),
+    (
+        r"\b(?:pharmacy|chemist|dispensary)\b.*\b(?:open|close|timings?|hours?)\b",
+        "pharmacy location and hours",
+    ),
+    (r"\b(?:parking|park my (?:car|bike))\b", "parking"),
+    (r"\bwi[ -]?fi\b", "wifi"),
+]
+_SECTION_PATTERNS = [(re.compile(pattern, re.I), hint) for pattern, hint in _SECTION_QUERIES]
+
+
+def section_hint(query: str) -> str | None:
+    return next((hint for pattern, hint in _SECTION_PATTERNS if pattern.search(query)), None)
 
 
 K1 = 1.2

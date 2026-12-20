@@ -36,6 +36,7 @@ def _iso(dt: datetime | None) -> str | None:
 
 class DoctorProfileItem(BaseModel):
     doctor_id: str
+    department_id: str
     full_name: str
     specialisation: str
     department_name: str | None = None
@@ -53,6 +54,7 @@ class DoctorProfileItem(BaseModel):
 def _profile(doc: Doctor, dept: Any, matched: list[str] | None = None) -> DoctorProfileItem:
     return DoctorProfileItem(
         doctor_id=str(doc.id),
+        department_id=str(doc.department_id),
         full_name=doc.full_name,
         specialisation=doc.specialisation,
         department_name=dept.name if dept else None,

@@ -230,6 +230,13 @@ def _tool_event(entry: dict[str, Any]) -> list[WorkflowEvent]:
     if tool == "get_my_prescriptions":
         n = int(data.get("count") or 0)
         return done(f"Found {_plural(n, 'prescription')}" if n else "No prescriptions on record")
+    if tool in {"search_hospital_faq", "search_hospital_policies"} and "citations" in data:
+        count = len(data["citations"])
+        return done(
+            f"Found {_plural(count, 'hospital source')}"
+            if count
+            else "No matching hospital source found"
+        )
     if tool in _CARE_READ_LABELS:
         return done(_CARE_READ_LABELS[tool])
     if tool == "search_doctors":
@@ -364,7 +371,7 @@ class ChatMessageRead(BaseModel):
                     raw_citations = (entry.get("result") or {}).get("citations") or []
                     for item in raw_citations:
                         extracted.append(SourceCitation.model_validate(item))
-            self.citations = extracted
+            self.citations = list({(c.document_id, c.chunk_index): c for c in extracted}.values())
         return self
 
 

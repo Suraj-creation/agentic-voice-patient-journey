@@ -7,7 +7,9 @@ enriched where a field is still empty (admin edits are never overwritten). All p
 text are synthetic.
 """
 
+import json
 from datetime import time
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,6 +18,9 @@ import app.db.models_registry  # noqa: F401  (register all mappers)
 from app.db.session import SessionLocal
 from app.modules.departments.models import Department
 from app.modules.doctors.models import Doctor, DoctorAvailability
+from app.modules.navigation.models import HospitalRoom
+from app.modules.navigation.service import room_location
+from app.modules.rag.ingestion import KnowledgeIngestionService
 
 HOSPITAL_NAME = "Purposive Multispeciality Hospital"
 
@@ -1505,7 +1510,7 @@ def _fill(obj: object, **values: object) -> bool:
 
 
 def seed(db: Session) -> dict[str, int]:
-    created = {"departments": 0, "doctors": 0, "availabilities": 0}
+    created = {"departments": 0, "doctors": 0, "availabilities": 0, "rooms": 0}
     depts: dict[str, Department] = {}
     for code, name, description, location, keywords, is_opd in DEPARTMENTS:
         dept = db.scalar(select(Department).where(Department.code == code))
@@ -1529,8 +1534,26 @@ def seed(db: Session) -> dict[str, int]:
         depts[code] = dept
     db.flush()
 
+    room_path = Path(__file__).resolve().parents[2] / "data" / "hospital_rooms.json"
+    doctor_rooms = {}
+    for record in json.loads(room_path.read_text(encoding="utf-8")):
+        number = record.pop("number")
+        code = f"{record['block']}-{number}"
+        department = depts.get(record.pop("department_code"))
+        doctor_code = record.pop("doctor_code", None)
+        room = db.get(HospitalRoom, code)
+        if room is None:
+            room = HospitalRoom(
+                code=code, department_id=department.id if department else None, **record
+            )
+            db.add(room)
+            created["rooms"] += 1
+        if doctor_code:
+            doctor_rooms[doctor_code] = room
+
     for d in DOCTORS:
         doctor = db.scalar(select(Doctor).where(Doctor.doctor_code == d["code"]))
+        room = doctor_rooms[d["code"]]
         profile = dict(
             qualifications=d["qual"],
             bio=d["bio"],
@@ -1539,7 +1562,7 @@ def seed(db: Session) -> dict[str, int]:
             conditions_treated=d["cond"],
             consultation_modes=d["modes"],
             consultation_fee=d["fee"],
-            room=d["room"],
+            room=room_location(room),
         )
         if doctor is None:
             doctor = Doctor(
@@ -1552,6 +1575,8 @@ def seed(db: Session) -> dict[str, int]:
             db.add(doctor)
             created["doctors"] += 1
         else:
+            if doctor.room == d["room"] and doctor.department_id == room.department_id:
+                doctor.room = profile["room"]
             _fill(doctor, **profile)
         db.flush()
 
@@ -1584,3 +1609,6 @@ def seed(db: Session) -> dict[str, int]:
 if __name__ == "__main__":
     with SessionLocal() as session:
         print(seed(session))
+        report = KnowledgeIngestionService.ensure_seeded(session)
+        if report:
+            print(report.model_dump())

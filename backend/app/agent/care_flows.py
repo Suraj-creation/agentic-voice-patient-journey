@@ -20,6 +20,7 @@ from app.agent.policies import ToolPermissionPolicy
 from app.agent.tool_registry import AgentToolRegistry, ToolExecutionContext
 from app.agent.triage import doctor_blurb, modes_phrase, triage_reply
 from app.core.hospital_time import as_utc, hospital_local_to_utc, to_hospital
+from app.modules.navigation.service import appointment_directions, destination
 from app.modules.patients.service import PatientService
 
 FLOW_TTL = timedelta(minutes=30)
@@ -87,6 +88,7 @@ class FlowContext:
         )
         entry = {
             "tool": name,
+            "elapsed_ms": res.elapsed_ms,
             "success": res.success,
             "summary": res.summary,
             "result": res.data,
@@ -569,6 +571,8 @@ def _consult_create(fc: FlowContext, data: dict[str, Any]) -> FlowResult:
         "phone": " The doctor will confirm a time for the phone call here.",
         "in_person": " The doctor will confirm the visit here.",
     }.get(res.get("consult_mode") or mode, "")
+    if (res.get("consult_mode") or mode) == "in_person":
+        extra += appointment_directions(fc.ctx.db, doc["doctor_id"])
     return FlowResult(
         f"Request sent to {who}. {short_doctor(who)} will reply here, and I will let you know as "
         f"soon as there is a response.{extra}"
@@ -956,7 +960,9 @@ def _result_line(r: dict[str, Any]) -> str:
     return val
 
 
-_DOCUMENT_RE = re.compile(r"\b(download\w*|pdf|docx?|document|copy|print\w*|save|file)\b", re.I)
+_DOCUMENT_RE = re.compile(
+    r"\b(download\w*|pdfs?|docx?|documents?|copy|print\w*|save|files?)\b", re.I
+)
 
 
 def wants_document(text: str) -> bool:
@@ -966,6 +972,8 @@ def wants_document(text: str) -> bool:
 def lab_results(fc: FlowContext) -> FlowResult:
     text = fc.text
     entry = fc.call("get_released_lab_results")
+    if not entry["success"]:
+        return FlowResult("I couldn't check your released results. Please try again.")
     orders = (entry.get("result") or {}).get("orders") or []
     if not orders:
         return FlowResult(
@@ -987,10 +995,10 @@ def lab_results(fc: FlowContext) -> FlowResult:
             f"{len(flagged)} of {len(results)} values are outside the reference range: "
             + "; ".join(_result_line(r) for r in flagged[:4])
             + (f", and {len(flagged) - 4} more" if len(flagged) > 4 else "")
-            + ". The rest are within range."
+            + "."
         )
     else:
-        spoken = f"all {len(results)} values are within the reference range."
+        spoken = f"{len(results)} values reported with no abnormal flags recorded."
     when = f", released {_fmt_date(o['released_at'])}" if o.get("released_at") else ""
     by = f", ordered by {o['ordering_doctor_name']}" if o.get("ordering_doctor_name") else ""
     other = (
@@ -1045,6 +1053,8 @@ def _rx_item(i: dict[str, Any]) -> str:
 
 def prescriptions(fc: FlowContext) -> FlowResult:
     entry = fc.call("get_my_prescriptions")
+    if not entry["success"]:
+        return FlowResult("I couldn't check your prescriptions. Please try again.")
     rows = (entry.get("result") or {}).get("prescriptions") or []
     if not rows:
         return FlowResult(
@@ -1139,11 +1149,15 @@ def _how_to_pay(fc: FlowContext) -> str:
     picks = [
         s.strip() for s in sentences if re.search(r"Cashier Counter|Accepted at all counters", s)
     ][:2]
-    return " ".join(picks) or "You can pay at the billing counter."
+    desk = destination(fc.ctx.db, "A-012")
+    policy = " ".join(picks) or "You can pay at the billing counter."
+    return policy + (f" For in-person payment, go to {desk}." if desk else "")
 
 
 def bills(fc: FlowContext) -> FlowResult:
     entry = fc.call("get_my_invoices")
+    if not entry["success"]:
+        return FlowResult("I couldn't check your bills. Please try again.")
     rows = (entry.get("result") or {}).get("invoices") or []
     if not rows:
         return FlowResult(
@@ -1426,9 +1440,11 @@ def register(fc: FlowContext, flow: dict[str, Any] | None, entities: dict[str, A
             if not entry["success"]:
                 return FlowResult(f"I could not submit your registration: {_err(entry)}.")
             ref = str(entry["result"].get("registration_id", ""))[:8]
+            desk = destination(fc.ctx.db, "A-002")
             return FlowResult(
                 f"Your registration is submitted, reference {ref}. It now waits for staff verification, "
                 "and I will let you know as soon as it is verified."
+                + (f" If you need help when you arrive, go to {desk}." if desk else "")
             )
         if data.get("yes_seen") and not data.get("consent_seen"):
             return FlowResult(
@@ -1563,32 +1579,37 @@ _RECORD_WORDS = {
     "lab": r"\b(reports?|results?|tests?|lab|blood work)\b",
     "prescription": r"\b(prescriptions?|medicines?|medications?|tablets?|drugs?)\b",
     "invoice": r"\b(bills?|invoices?|payments?|dues?|owe)\b",
+    "appointment": r"\b(?:appointments?|booking slips?|visit slips?)\b",
 }
 _ALL_DOCS_RE = re.compile(
-    r"\b(all|every)\b.*\b(documents?|records?|papers?|files?|reports?)\b", re.IGNORECASE
+    r"\b(?:all|every)(?: my| of my| available| downloadable| medical)* "
+    r"(?:documents?|records?|papers?|files?|pdfs?)\b",
+    re.I,
 )
+
+
+def requests_all_documents(text: str) -> bool:
+    return bool(_ALL_DOCS_RE.search(text))
 
 
 def record_kinds(text: str) -> list[str]:
     """Which records a request names: 'report and prescription', 'all my documents'."""
-    if _ALL_DOCS_RE.search(text):
-        return ["lab", "prescription", "invoice"]
-    return [k for k, rx in _RECORD_WORDS.items() if re.search(rx, text, re.IGNORECASE)]
+    if requests_all_documents(text):
+        return list(_RECORD_WORDS)
+    positions = {
+        key: hit.start()
+        for key, pattern in _RECORD_WORDS.items()
+        if (hit := re.search(pattern, text, re.I))
+    }
+    return sorted(positions, key=positions.get)
 
 
 def records_bundle(fc: FlowContext, kinds: list[str]) -> FlowResult:
     """Several records in one go: one short spoken line each, every card shown below."""
-    runners = {"lab": lab_results, "prescription": prescriptions, "invoice": bills}
-    parts = []
-    for k in kinds:
-        reply = runners[k](fc).reply
-        # Keep the facts, drop each section's own follow-up question.
-        parts.append(re.sub(r"\s*[^.?!]*\?\s*$", "", reply).strip())
-    return FlowResult(
-        " ".join(p for p in parts if p)
-        + " Everything is in the cards below, each with a Download PDF button."
-        " Is there anything you would like me to explain or send to your doctor?"
-    )
+    from app.agent.questions import Answers, Plan, Question
+
+    plan = Plan([Question(kind, fc.text) for kind in kinds])
+    return FlowResult(Answers(fc, None, limit=len(kinds)).run(plan))
 
 
 def dispatch(

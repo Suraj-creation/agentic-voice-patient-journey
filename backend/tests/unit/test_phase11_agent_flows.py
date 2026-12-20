@@ -4,7 +4,7 @@ Offline: the mock LLM provider, an in-memory DB seeded with the real hospital di
 """
 
 import re
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -184,7 +184,7 @@ def test_unknown_topic_is_honest_and_actionable(chat: Chat) -> None:
 def test_knee_pain_routes_to_orthopedics_and_offers_open_times(chat: Chat) -> None:
     reply = chat.say("I have knee pain")
     assert "For knee pain, our Orthopedics team can help" in reply
-    assert "Dr. Suresh Iyer" in reply and "21 years" in reply and "Room 112" in reply
+    assert "Dr. Suresh Iyer" in reply and "21 years" in reply and "Room B-112" in reply
     assert "check Dr. Suresh Iyer's open times" in reply and "video consult" in reply
     assert "diagnos" not in reply.lower()
     # Accepting continues the existing booking flow with that doctor.
@@ -599,9 +599,187 @@ def test_conversation_exposes_unread_count_in_context(world) -> None:
 
 def test_locations_come_from_the_directory(chat: Chat) -> None:
     dept = chat.say("where is the orthopedics department?")
-    assert "Orthopedics department is on Block B, 1st floor" in dept
+    assert "Orthopedics Reception" in dept and "B-111, 1st Floor, Block B" in dept
     doc = chat.say("where does Dr. Mehta sit?")
-    assert "Dr. Vikram Mehta sees patients in OPD Block A, Room 206" in doc
+    assert "Dr. Vikram Mehta sees patients in Room A-206, 2nd Floor, Block A" in doc
+
+
+def test_wayfinding_from_symptoms_to_visit_services(chat: Chat) -> None:
+    triage = chat.say("I have knee pain.")
+    assert "Orthopedics" in triage and "1st Floor, Block B" in triage
+    for text, code in [
+        ("Where do I go to check in?", "A-003"),
+        ("Where is room A-204?", "A-204"),
+        ("Where do I get a blood draw after my consultation?", "B-002"),
+        ("Where do I pay my bill?", "A-012"),
+        ("Where do I pick up medicines?", "A-011"),
+        ("Where is the follow-up desk?", "D-302"),
+    ]:
+        assert f"Room {code}" in chat.say(text)
+        assert "search_hospital_faq" in chat.tools()
+    clarification = chat.say("Where is room 310?")
+    assert all(code in clarification for code in ("A-310", "B-310", "C-310"))
+    answer = chat.say("Block B")
+    assert "B-310" in answer and "A-310" not in answer and "C-310" not in answer
+    route = chat.say("How do I get to room A-204?")
+    assert "Take the central lift to the 2nd Floor." in route
+    assert "Follow signs to Block A" in route
+    assert "I could not find that room" in chat.say("Where is room A-999?")
+
+
+def test_question_plan_follows_a_doctor_to_slots_and_room(chat: Chat) -> None:
+    reply = chat.say(
+        "I have knee pain. Where does that doctor sit? "
+        "What is his fee? Is he available on 2026-12-21?"
+    )
+    assert "Dr. Suresh Iyer" in reply and "B-112" in reply
+    assert "rupees" in reply
+    assert "2026-12-21" in reply and "check_available_slots" in chat.tools()
+    assert "create_pending_booking" not in chat.tools()
+    tools = chat.last.tool_results_json
+    doctor_id = tools[0]["result"]["doctors"][0]["doctor_id"]
+    assert tools[-1]["result"]["slots"]
+    assert all(s["doctor_id"] == doctor_id for s in tools[-1]["result"]["slots"])
+
+
+def test_mixed_policies_and_personal_reads_are_separate(chat: Chat) -> None:
+    reply = chat.say(
+        "What are the ICU visiting hours? Where is the pharmacy? "
+        "What documents are needed for registration? Show my bills and my prescriptions."
+    )
+    assert "11:00 AM to 12:00 PM" in reply and "A-011" in reply
+    assert "photo" in reply.lower() and "no invoices" in reply and "no prescriptions" in reply
+    assert chat.tools().count("search_hospital_faq") == 3
+    assert "get_my_invoices" in chat.tools() and "get_my_prescriptions" in chat.tools()
+    assert chat.last.extracted_entities_json["answer_sections"] == 5
+
+
+def test_multi_question_booking_is_only_a_proposal(world, chat: Chat) -> None:
+    from app.modules.appointments.models import Appointment
+
+    reply = chat.say("Where is the pharmacy? Book Dr. Ananya Rao on 2026-12-28 at 9 am.")
+    assert "A-011" in reply and "A-204" in reply and "Shall I go ahead" in reply
+    assert "create_pending_booking" in chat.tools()
+    assert world["db"].scalar(select(Appointment)) is None
+    reply = chat.say("Yes, confirm and where is billing?")
+    assert "A-012" in reply and "confirm_appointment_booking" not in chat.tools()
+    assert world["db"].scalar(select(Appointment)) is None
+    assert "is booked" in chat.say("Yes, book it.")
+
+
+def test_emergency_preempts_planned_reads(chat: Chat) -> None:
+    reply = chat.say("Download all my files and show my queue. I have severe chest pain.")
+    assert "112" in reply and chat.last.safety_flagged and not chat.tools()
+
+
+def test_missing_evidence_does_not_discard_other_answers(chat: Chat) -> None:
+    response = chat.say("Where is room A-204? Who won the cricket match? Show my invoices.")
+    assert "A-204" in response and "couldn't verify" in response and "no invoices" in response
+    assert chat.last.extracted_entities_json["partial_answer"]
+
+
+def test_scope_of_download_all_reports(chat: Chat) -> None:
+    chat.say("Download all my lab reports")
+    assert chat.tools() == ["get_released_lab_results"]
+    reply = chat.say("Show all my documents")
+    assert set(chat.tools()) == {
+        "get_released_lab_results", "get_my_prescriptions", "get_my_invoices",
+        "get_patient_appointments",
+    }
+    assert "no released test results" in reply and "Download PDF" not in reply
+
+
+def test_personal_status_bundle(chat: Chat) -> None:
+    response = chat.say(
+        "Check my queue position, my registration status and my follow-up. "
+        "Show my notifications and my appointments."
+    )
+    assert set(chat.tools()) == {
+        "get_queue_position", "get_registration_status", "get_followup_schedule",
+        "get_patient_notifications", "get_patient_appointments",
+    }, response
+
+
+def test_chained_service_hours_and_download_help(chat: Chat) -> None:
+    answer = chat.say(
+        "Where is the pharmacy and when does it close? How do I download my reports?"
+    )
+    assert "A-011" in answer and "24 hours" in answer and "Download PDF" in answer
+    assert "get_released_lab_results" not in chat.tools()
+    assert len(chat.tools()) == 3
+
+
+@pytest.mark.parametrize("hours", [
+    "until what time is it open", "what time does it close", "when does it close",
+])
+def test_translated_location_and_hours_are_both_answered(chat: Chat, hours: str) -> None:
+    reply = chat.say(f"Where is the pharmacy and {hours}?")
+    assert "A-011" in reply and "24 hours" in reply
+    assert chat.tools() == ["search_hospital_faq", "search_hospital_faq"]
+
+
+def test_long_request_can_continue_without_repeating_or_writing(chat: Chat) -> None:
+    reply = chat.say(
+        "Show my invoices. Show my prescriptions. Show my reports. Check my queue. "
+        "Show my appointments. Where is the pharmacy? Where is room B-112? "
+        "What are the ICU visiting hours?"
+    )
+    assert len(chat.tools()) == 6 and "continue" in reply
+    assert "B-112" not in reply
+    reply = chat.say("Continue")
+    assert "B-112" in reply and "11:00 AM" in reply
+    assert chat.tools() == ["search_hospital_faq", "search_hospital_faq"]
+
+
+def test_multi_question_slot_followup_keeps_resolved_doctor(chat: Chat) -> None:
+    reply = chat.say(
+        "Tell me about Dr. Ananya Rao. What is her fee? Is she available on 2026-12-28?"
+    )
+    assert "1200 rupees" in reply and "09:00" in reply
+    assert chat.last.extracted_entities_json["offered_slots"][0]["doctor_name"] == "Dr. Ananya Rao"
+    next_reply = chat.say("Book the first slot")
+    assert "Ananya Rao" in next_reply and "9:00 AM" in next_reply
+    assert "create_pending_booking" in chat.tools()
+
+
+def test_translation_cannot_change_wing_or_room_number() -> None:
+    from app.modules.ai_assistant.translation.safety import TranslationSafetyValidator
+
+    check = TranslationSafetyValidator.validate(
+        source_text="Go to Room B-310.", translated_text="कक्ष A-310 पर जाएं।",
+        source_language="en", target_language="hi",
+    )
+    assert not check.is_valid and check.reason == "room_code_mismatch"
+
+
+def test_bengali_digits_preserve_facts_but_changed_hours_fail() -> None:
+    from app.modules.ai_assistant.translation.safety import TranslationSafetyValidator
+
+    translated = "১. কক্ষ A-011। ২. সপ্তাহে ৭ দিন, ২৪ ঘণ্টা খোলা।"
+    source = "1. Room A-011. 2. Open 24 hours a day, 7 days a week."
+    for text, valid in [(translated, True), (translated.replace("২৪", "১২"), False)]:
+        check = TranslationSafetyValidator.validate(
+            source_text=source, translated_text=text, source_language="en", target_language="bn"
+        )
+        assert check.is_valid == valid
+        assert check.safe_text == (translated if valid else source)
+
+
+def test_confirmed_booking_and_appointment_lookup_give_the_same_room(chat: Chat) -> None:
+    today = max(date.today(), date(2026, 12, 14))
+    monday = today + timedelta(days=7 - today.weekday())
+    offer = chat.say(f"Book an appointment with Dr. Ananya Rao on {monday.isoformat()} at 9 AM")
+    assert "A-204, 2nd Floor, Block A" in offer
+    assert "Shall I go ahead and book it?" in offer
+
+    directions = chat.say("Where is the registration desk?")
+    assert "A-002, Ground Floor, Block A" in directions
+    assert "confirm_appointment_booking" not in chat.tools()
+
+    booked = chat.say("Yes, book it.")
+    assert "Your appointment is booked" in booked
+    assert "A-204, 2nd Floor, Block A" in booked and "OPD Check-in, Room A-003" in booked
+    assert "A-204, 2nd Floor, Block A" in chat.say("Where is my next appointment?")
 
 
 def test_bare_yes_with_nothing_open_never_acts(world, chat: Chat) -> None:
@@ -857,8 +1035,10 @@ def test_several_records_in_one_request(world, chat: Chat) -> None:
     from app.agent.care_flows import record_kinds
 
     assert record_kinds("download my report and prescription") == ["lab", "prescription"]
-    assert record_kinds("give me all my documents") == ["lab", "prescription", "invoice"]
+    assert record_kinds("give me all my documents") == [
+        "lab", "prescription", "invoice", "appointment",
+    ]
     reply = chat.say("show me my reports, prescriptions and bills")
     tools = chat.tools()
     assert {"get_released_lab_results", "get_my_prescriptions", "get_my_invoices"} <= set(tools)
-    assert "Download PDF" in reply
+    assert "no released test results" in reply and "Download PDF" not in reply

@@ -12,7 +12,7 @@ import { Input, Select } from "@/components/ui/input";
 import { formatHospitalDateTimeShort } from "@/lib/hospitalTime";
 import { useLoad } from "@/lib/useLoad";
 
-const OUTCOMES = ["answered", "awaiting_confirmation", "executed", "safety", "error"];
+const OUTCOMES = ["answered", "partial", "no_evidence", "awaiting_confirmation", "executed", "safety", "error"];
 
 export function AdminTracesPage() {
   const [intent, setIntent] = useState("");
@@ -95,7 +95,10 @@ export function AdminTracesPage() {
                     {r.tools.length === 0 && "-"}
                     {r.tools.map((t, i) => (
                       <Badge key={`${t.tool}-${i}`} variant={t.success ? "secondary" : "destructive"} title={t.error_code ?? undefined}>
-                        {t.tool}
+                        {t.section != null && "Part " + t.section + " · "}{t.tool}
+                        {t.source_count != null && " · " + t.source_count + " sources"}
+                        {t.top_similarity != null && " · score " + t.top_similarity.toFixed(2)}
+                        {t.elapsed_ms != null && " · " + t.elapsed_ms + " ms"}
                       </Badge>
                     ))}
                   </div>

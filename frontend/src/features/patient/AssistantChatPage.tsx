@@ -6,7 +6,7 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
-import { SendHorizontal } from "lucide-react";
+import { MapPin, SendHorizontal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, api } from "@/api/client";
@@ -381,6 +381,7 @@ export function AssistantChatPage() {
             const events = settleEvents(msg);
             const slots = msg.action_proposal ? [] : (msg.offered_slots ?? []);
             const sources = Array.from(new Set((msg.citations || []).map((c) => c.title)));
+            const rooms = Array.from(new Set(msg.content.match(/\b[A-D]-(?:\d{3}|B\d{2})\b/g) ?? []));
             return (
               <div key={msg.id} className="flex flex-col items-start gap-2">
                 {events.length > 0 && (
@@ -404,6 +405,16 @@ export function AssistantChatPage() {
                   )}
                   {msg.content}
                 </div>
+                {rooms.length > 0 && (
+                  <div className="flex max-w-[85%] flex-wrap gap-2 sm:max-w-[75%]">
+                    {rooms.map((room) => (
+                      <a key={room} href={`/hospital-map?room=${room}`}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50 px-2.5 py-1.5 text-xs font-semibold text-brand-800">
+                        <MapPin className="h-3.5 w-3.5" aria-hidden="true" /> Map room {room}
+                      </a>
+                    ))}
+                  </div>
+                )}
                 {sources.length > 0 && (
                   <Text type="supporting" size="sm">
                     Sources: {sources.join(", ")}

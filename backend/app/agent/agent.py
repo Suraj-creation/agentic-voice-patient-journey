@@ -32,6 +32,8 @@ from app.modules.doctors.models import Doctor
 from app.modules.rag.embeddings.base import EmbeddingProvider
 
 _CARRY_ENTITY_KEYS = (
+    "answer_sections",
+    "partial_answer",
     "doctor_name",
     "department_or_specialisation",
     "preferred_date",

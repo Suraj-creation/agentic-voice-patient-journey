@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   FileText,
   Languages,
+  MapPin,
   MessageCircle,
   ShieldCheck,
   Stethoscope,
@@ -94,7 +95,10 @@ export function LandingPage() {
                 <ButtonLink to={user && !isStaff ? "/patient" : "/login"} size="lg">
                   {user && !isStaff ? "Open my portal" : "Sign in or register"} <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </ButtonLink>
-                <ButtonLink to={user && isStaff ? "/staff" : "/staff/login"} variant="outline" size="lg">
+                <ButtonLink to="/hospital-map" variant="outline" size="lg">
+                  <MapPin className="h-4 w-4" aria-hidden="true" /> Hospital map
+                </ButtonLink>
+                <ButtonLink to={user && isStaff ? "/staff" : "/staff/login"} variant="ghost" size="lg">
                   Hospital staff
                 </ButtonLink>
               </div>

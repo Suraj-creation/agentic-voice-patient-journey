@@ -822,6 +822,10 @@ export interface KnowledgeDocumentContent extends KnowledgeDocInfo {
 
 export interface ToolOutcome {
   tool: string;
+  elapsed_ms?: number | null;
+  section?: number | null;
+  source_count?: number | null;
+  top_similarity?: number | null;
   success: boolean;
   error_code: string | null;
 }

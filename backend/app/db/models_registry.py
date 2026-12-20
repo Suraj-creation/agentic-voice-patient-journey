@@ -14,6 +14,7 @@ from app.modules.doctors.models import Doctor, DoctorAvailability
 from app.modules.followups.models import FollowUp
 from app.modules.journeys.models import JourneyEvent, PatientJourney
 from app.modules.lab.models import LabOrder, LabResult
+from app.modules.navigation.models import HospitalRoom
 from app.modules.notifications.models import Notification
 from app.modules.observability.models import AgentTurnTrace
 from app.modules.patients.models import Patient
@@ -29,6 +30,7 @@ __all__ = [
     "Department",
     "Doctor",
     "DoctorAvailability",
+    "HospitalRoom",
     "PatientJourney",
     "JourneyEvent",
     "Appointment",

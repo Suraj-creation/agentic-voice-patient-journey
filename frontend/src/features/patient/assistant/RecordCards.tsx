@@ -1,6 +1,6 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Download } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { api, type DocumentKind } from "@/api/client";
 import { LabFlag } from "@/components/common/LabFlag";
@@ -72,7 +72,7 @@ function Card({ title, subtitle, status, children, footer }: {
   );
 }
 
-function LabCard({ order, more }: { order: Rec; more: number }) {
+function LabCard({ order }: { order: Rec }) {
   const results: Rec[] = order.results ?? [];
   const sub = [order.ordering_doctor_name, date(order.released_at) && `Released ${date(order.released_at)}`]
     .filter(Boolean)
@@ -84,7 +84,6 @@ function LabCard({ order, more }: { order: Rec; more: number }) {
       footer={
         <div className="flex flex-wrap items-center gap-3">
           {order.order_id && <DownloadButton kind="lab" id={order.order_id} />}
-          {more > 0 && <span className="text-xs text-ink-3">+{more} more result set(s)</span>}
         </div>
       }
     >
@@ -118,7 +117,7 @@ function LabCard({ order, more }: { order: Rec; more: number }) {
   );
 }
 
-function RxCard({ rx, more }: { rx: Rec; more: number }) {
+function RxCard({ rx }: { rx: Rec }) {
   const items: Rec[] = rx.items ?? [];
   return (
     <Card
@@ -127,8 +126,7 @@ function RxCard({ rx, more }: { rx: Rec; more: number }) {
       status={rx.status}
       footer={
         <div className="flex flex-wrap items-center gap-3">
-          <DownloadButton kind="prescription" id={rx.prescription_id} />
-          {more > 0 && <span className="text-xs text-ink-3">+{more} more prescription(s)</span>}
+          {rx.prescription_id && <DownloadButton kind="prescription" id={rx.prescription_id} />}
         </div>
       }
     >
@@ -147,7 +145,7 @@ function RxCard({ rx, more }: { rx: Rec; more: number }) {
   );
 }
 
-function InvoiceCard({ inv, more }: { inv: Rec; more: number }) {
+function InvoiceCard({ inv }: { inv: Rec }) {
   return (
     <Card
       title="Invoice"
@@ -155,8 +153,7 @@ function InvoiceCard({ inv, more }: { inv: Rec; more: number }) {
       status={inv.status}
       footer={
         <div className="flex flex-wrap items-center gap-3">
-          <DownloadButton kind="invoice" id={inv.invoice_id} />
-          {more > 0 && <span className="text-xs text-ink-3">+{more} more invoice(s)</span>}
+          {inv.invoice_id && <DownloadButton kind="invoice" id={inv.invoice_id} />}
         </div>
       }
     >
@@ -194,15 +191,31 @@ function AppointmentCard({ appts, title }: { appts: Rec[]; title: string }) {
             <div className="min-w-0">
               <p className="text-sm font-medium text-ink">{a.doctor_name ?? "Your doctor"}</p>
               <p className="text-xs text-ink-3">{when(a.scheduled_at)}</p>
+              {a.location && <p className="text-xs text-brand-800">{a.location}</p>}
             </div>
             <div className="flex items-center gap-2">
               <StatusBadge status={a.status} />
-              <DownloadButton kind="appointment" id={a.appointment_id} label="Download slip" />
+              {a.appointment_id && <DownloadButton kind="appointment" id={a.appointment_id} label="Download slip" />}
             </div>
           </li>
         ))}
       </ul>
     </Card>
+  );
+}
+
+function RecordGroup({ cards, label }: { cards: ReactNode[]; label: string }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <>
+      {expanded ? cards : cards.slice(0, 3)}
+      {cards.length > 3 && (
+        <button type="button" className="text-sm font-semibold text-brand-800 underline"
+          aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Show fewer " + label : "Show all " + cards.length + " " + label}
+        </button>
+      )}
+    </>
   );
 }
 
@@ -224,23 +237,16 @@ export function RecordCards({ message }: { message: AIMessageRead }) {
   const upcoming = (find("get_patient_appointments", "appointments") ?? []).filter((a) =>
     ["confirmed", "pending"].includes(a.status),
   );
-  const shown = (n: number) => Math.min(n, 3);
   if (!labs && !rxs && !invs && !changed && upcoming.length === 0) return null;
   return (
     <>
       {changed && <AppointmentCard appts={[changed]} title="Appointment confirmed" />}
       {!changed && upcoming.length > 0 && (
-        <AppointmentCard appts={upcoming.slice(0, 5)} title="Your upcoming appointments" />
+        <AppointmentCard appts={upcoming} title="Your upcoming appointments" />
       )}
-      {labs?.slice(0, shown(labs.length)).map((o, i) => (
-        <LabCard key={o.order_id ?? i} order={o} more={i === 0 ? labs.length - shown(labs.length) : 0} />
-      ))}
-      {rxs?.slice(0, shown(rxs.length)).map((r, i) => (
-        <RxCard key={r.prescription_id ?? i} rx={r} more={i === 0 ? rxs.length - shown(rxs.length) : 0} />
-      ))}
-      {invs?.slice(0, shown(invs.length)).map((v, i) => (
-        <InvoiceCard key={v.invoice_id ?? i} inv={v} more={i === 0 ? invs.length - shown(invs.length) : 0} />
-      ))}
+      {labs && <RecordGroup label="reports" cards={labs.map((o) => <LabCard key={o.order_id} order={o} />)} />}
+      {rxs && <RecordGroup label="prescriptions" cards={rxs.map((r) => <RxCard key={r.prescription_id} rx={r} />)} />}
+      {invs && <RecordGroup label="invoices" cards={invs.map((v) => <InvoiceCard key={v.invoice_id} inv={v} />)} />}
     </>
   );
 }

@@ -5,10 +5,22 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.exceptions import ExternalServiceError
+from app.modules.departments.models import Department
+from app.modules.navigation.service import (
+    ROOM_SOURCE_PREFIX,
+    doctors_by_room,
+    list_rooms,
+    room_document_text,
+)
 from app.modules.rag.chunker import chunk_document_text
 from app.modules.rag.embeddings.base import EmbeddingProvider
 from app.modules.rag.embeddings.factory import get_embedding_provider
-from app.modules.rag.extractor import SUPPORTED_EXTENSIONS, extract_text_from_file
+from app.modules.rag.extractor import (
+    SUPPORTED_EXTENSIONS,
+    ExtractedDocument,
+    extract_text_from_file,
+)
 from app.modules.rag.models import KnowledgeChunk, KnowledgeDocument
 from app.modules.rag.schemas import IngestReportResponse
 
@@ -29,6 +41,31 @@ def _kb_files(root_dir: Path) -> list[Path]:
     )
 
 
+def _room_documents(db: Session) -> list[ExtractedDocument]:
+    rooms = list_rooms(db)
+    if not rooms:
+        return []
+    doctors = doctors_by_room(db, rooms)
+    departments = {dept.id: dept for dept in db.scalars(select(Department))}
+    documents = []
+    for room in rooms:
+        content = room_document_text(
+            room, departments.get(room.department_id), doctors.get(room.code, [])
+        )
+        documents.append(
+            ExtractedDocument(
+                source_key=f"{ROOM_SOURCE_PREFIX}{room.code}",
+                title=f"{room.name} · Room {room.code}",
+                category="departments_and_services",
+                language="en",
+                source_path=f"hospital_rooms/{room.code}",
+                content=content,
+                content_hash=hashlib.sha256(content.encode("utf-8")).hexdigest(),
+            )
+        )
+    return documents
+
+
 class KnowledgeIngestionService:
     """Document ingestion pipeline: extract -> chunk -> embed -> persist to pgvector."""
 
@@ -42,22 +79,39 @@ class KnowledgeIngestionService:
         force: bool = False,
     ) -> int | None:
         """Ingest one file (no commit). Returns chunks created, or None when skipped."""
-        extracted = extract_text_from_file(file_path, root_dir=root_dir)
+        return KnowledgeIngestionService.ingest_document(
+            db,
+            extract_text_from_file(file_path, root_dir=root_dir),
+            provider=provider,
+            force=force,
+        )
+
+    @staticmethod
+    def ingest_document(
+        db: Session,
+        extracted: ExtractedDocument,
+        *,
+        provider: EmbeddingProvider,
+        force: bool = False,
+    ) -> int | None:
         existing = db.scalar(
             select(KnowledgeDocument).where(KnowledgeDocument.source_key == extracted.source_key)
         )
         if existing is not None and existing.content_hash == extracted.content_hash and not force:
             return None
 
-        if existing is not None:
-            db.delete(existing)
-            db.flush()
-
         text_chunks = chunk_document_text(title=extracted.title, content=extracted.content)
         if not text_chunks:
             return None
 
         vectors = provider.embed_documents([c.content for c in text_chunks])
+        if len(vectors) != len(text_chunks) or any(len(v) != provider.dimension for v in vectors):
+            raise ExternalServiceError("Embedding service returned an incomplete document.")
+
+        approved = existing is None or existing.is_approved_source
+        if existing is not None:
+            db.delete(existing)
+            db.flush()
 
         doc = KnowledgeDocument(
             source_key=extracted.source_key,
@@ -66,7 +120,7 @@ class KnowledgeIngestionService:
             language=extracted.language,
             source_path=extracted.source_path,
             content_hash=extracted.content_hash,
-            is_approved_source=True,
+            is_approved_source=approved,
             metadata_json={"chunk_count": len(text_chunks), "topic": extracted.category},
         )
         db.add(doc)
@@ -115,16 +169,9 @@ class KnowledgeIngestionService:
         root_dir = resolve_knowledge_base_dir(directory)
         provider = embedding_provider or get_embedding_provider()
 
-        if not root_dir.exists():
-            return IngestReportResponse(
-                documents_scanned=0,
-                documents_ingested=0,
-                documents_skipped=0,
-                chunks_created=0,
-            )
-
         files = _kb_files(root_dir)
-        scanned = len(files)
+        room_docs = _room_documents(db)
+        scanned = len(files) + len(room_docs)
         ingested = 0
         skipped = 0
         chunks_created = 0
@@ -138,11 +185,22 @@ class KnowledgeIngestionService:
             else:
                 chunks_created += created
                 ingested += 1
+        for document in room_docs:
+            created = KnowledgeIngestionService.ingest_document(
+                db, document, provider=provider, force=force
+            )
+            if created is None:
+                skipped += 1
+            else:
+                chunks_created += created
+                ingested += 1
 
-        # Drop indexed documents whose source file no longer exists on disk.
+        # Drop indexed documents whose source file or room no longer exists.
         on_disk = {p.relative_to(root_dir).as_posix() for p in files}
+        on_disk.update(doc.source_key for doc in room_docs)
         for doc in db.scalars(select(KnowledgeDocument)).all():
-            if doc.source_key not in on_disk:
+            managed = root_dir.exists() or doc.source_key.startswith(ROOM_SOURCE_PREFIX)
+            if managed and doc.source_key not in on_disk:
                 db.delete(doc)
 
         db.commit()
@@ -172,8 +230,13 @@ class KnowledgeIngestionService:
                     for p in _kb_files(root_dir)
                 }
                 if root_dir.exists()
-                else indexed
+                else {
+                    key: value
+                    for key, value in indexed.items()
+                    if not key.startswith(ROOM_SOURCE_PREFIX)
+                }
             )
+            on_disk.update({doc.source_key: doc.content_hash for doc in _room_documents(db)})
             if indexed == on_disk:
                 return None
         return KnowledgeIngestionService.ingest_directory(

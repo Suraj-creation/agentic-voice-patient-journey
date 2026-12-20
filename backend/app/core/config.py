@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     APP_NAME: str = "Patient Journey Management System"
     ENVIRONMENT: Literal["development", "test", "production"] = "development"
     LOG_LEVEL: str = "INFO"
+    VERCEL: bool = False
+    CRON_SECRET: str = ""
     API_V1_PREFIX: str = "/api/v1"
     CORS_ORIGINS: str = "http://localhost:5173"
 
@@ -132,6 +134,10 @@ class Settings(BaseSettings):
     def resolved_database_url(self) -> str:
         """Build database connection string without embedding credentials in code."""
         if self.DATABASE_URL:
+            # Managed Postgres providers supply driverless URL schemes.
+            for scheme in ("postgresql://", "postgres://"):
+                if self.DATABASE_URL.startswith(scheme):
+                    return "postgresql+psycopg://" + self.DATABASE_URL.removeprefix(scheme)
             return self.DATABASE_URL
         if self.POSTGRES_PASSWORD:
             encoded_password = quote_plus(self.POSTGRES_PASSWORD)

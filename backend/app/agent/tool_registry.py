@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.agent.policies import ActionRiskTier, ToolPermissionPolicy
 from app.core.exceptions import (
     ConflictError,
+    ExternalServiceError,
     ForbiddenError,
     NotFoundError,
     ValidationDomainError,
@@ -49,6 +50,7 @@ class ToolResult(BaseModel):
     requires_confirmation: bool = False
     pending_action: dict[str, Any] | None = None
     activity_label: str | None = None
+    elapsed_ms: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,10 +167,12 @@ class AgentToolRegistry:
                 summary=str(exc),
                 error=str(exc),
                 error_type="ForbiddenError",
+                elapsed_ms=round((time.perf_counter() - started) * 1000),
                 activity_label=tool.activity_label,
             )
         except (
             ValidationError,
+            ExternalServiceError,
             ValidationDomainError,
             NotFoundError,
             ConflictError,
@@ -188,6 +192,7 @@ class AgentToolRegistry:
                 summary=f"Tool '{tool.name}' failed: {exc}",
                 error=str(exc),
                 error_type=type(exc).__name__,
+                elapsed_ms=round((time.perf_counter() - started) * 1000),
                 activity_label=tool.activity_label,
             )
 
@@ -209,6 +214,7 @@ class AgentToolRegistry:
             success=True,
             summary=summary,
             data=data_dict,
+            elapsed_ms=round((time.perf_counter() - started) * 1000),
             requires_confirmation=requires_confirmation,
             pending_action=pending_action,
             activity_label=tool.activity_label,

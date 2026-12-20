@@ -9,6 +9,7 @@ from app.agent.tool_registry import RegisteredTool, ToolExecutionContext
 from app.modules.auth.models import UserRole
 from app.modules.departments.service import DepartmentService
 from app.modules.doctors.service import DoctorService
+from app.modules.navigation.service import doctor_locations
 
 ALL_AUTHENTICATED_ROLES = (
     UserRole.PATIENT,
@@ -30,6 +31,7 @@ class DoctorSummaryItem(BaseModel):
     specialisation: str
     department_id: str
     department_name: str | None = None
+    location: str | None = None
     is_active: bool
 
 
@@ -102,6 +104,7 @@ def _handle_search_doctors(
         if parts:
             doctors = [d for d in doctors if all(t in d.full_name.lower() for t in parts)]
 
+    locations = doctor_locations(ctx.db, doctors)
     items = [
         DoctorSummaryItem(
             doctor_id=str(doc.id),
@@ -112,6 +115,7 @@ def _handle_search_doctors(
             department_name=dept_map[doc.department_id].name
             if doc.department_id in dept_map
             else None,
+            location=locations.get(doc.id),
             is_active=doc.is_active,
         )
         for doc in doctors
@@ -138,6 +142,7 @@ def _handle_get_doctor_details(
             specialisation=doc.specialisation,
             department_id=str(doc.department_id),
             department_name=dept.name if dept else None,
+            location=doctor_locations(ctx.db, [doc]).get(doc.id),
             is_active=doc.is_active,
         ),
         floor_location=dept.floor_location if dept else None,

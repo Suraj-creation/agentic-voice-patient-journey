@@ -688,8 +688,10 @@ class CareService:
         now = as_utc(now or utc_now())
         candidates = db.scalars(
             select(CareTask).where(
-                CareTask.status.in_((CareTaskStatus.OPEN, CareTaskStatus.IN_PROGRESS))
+                CareTask.status.in_((CareTaskStatus.OPEN, CareTaskStatus.IN_PROGRESS)),
+                CareTask.escalate_after <= now,
             )
+            .with_for_update(skip_locked=True)
         ).all()
         escalated = [t for t in candidates if as_utc(t.escalate_after) <= now]
         for task in escalated:

@@ -232,7 +232,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 python -m alembic upgrade head
-python -m app.scripts.seed_directory   # 20 departments, 33 doctors, schedules
+python -m app.scripts.seed_directory   # departments, doctors, schedules, rooms, and room embeddings
 python -m app.scripts.seed_staff       # staff logins -> seed_credentials.local.txt (git-ignored)
 python -m uvicorn app.main:app --reload --reload-dir app --port 8000
 ```
@@ -246,6 +246,8 @@ npm run dev
 ```
 
 Sign up as a patient at `/login`, or sign in as staff at `/staff/login` with an account from `backend/seed_credentials.local.txt`.
+
+Open `/hospital-map` to explore the demo campus, search for doctors or rooms, and check open appointment times. The map and the assistant use the same seeded SQL room directory. Try `/hospital-map?room=A-204` for Dr. Ananya Rao’s room or ask the assistant “Where is room 310?” to see how it distinguishes rooms across blocks.
 
 ### Key configuration
 

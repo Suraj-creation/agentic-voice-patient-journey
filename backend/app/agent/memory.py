@@ -21,6 +21,9 @@ from app.core.exceptions import ForbiddenError, NotFoundError
 from app.modules.auth.models import User, UserRole
 
 _PERSISTED_ENTITY_KEYS = (
+    "_remaining_reads",
+    "_read_doctor",
+    "_read_service",
     "doctor_name",
     "department_or_specialisation",
     "preferred_date",
@@ -376,7 +379,8 @@ class AgentMemoryStore:
         if state_row is None:
             return {}
         raw = state_row.extracted_entities_json or {}
-        return {k: raw[k] for k in ("_flow", "_announced_msgs") if raw.get(k) is not None}
+        keys = ("_flow", "_announced_msgs", "_remaining_reads", "_read_doctor", "_read_service")
+        return {k: raw[k] for k in keys if raw.get(k) is not None}
 
     @staticmethod
     def save_state(

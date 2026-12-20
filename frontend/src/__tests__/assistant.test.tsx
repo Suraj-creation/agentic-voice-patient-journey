@@ -382,6 +382,69 @@ describe("Care Assistant page", () => {
       });
     });
 
+    it("keeps a spoken document request together and downloads each returned PDF", async () => {
+      const spoken = "Show my lab report and prescription. Include my invoice and appointment slip.";
+      const response = turn(spoken, "Your documents are available in chat. Room A-204.");
+      response.assistant_message.tool_results_json = [
+        { tool: "get_released_lab_results", success: true, result: {
+          orders: [{ order_id: "lab1", test_name: "CBC", results: [] }],
+        } },
+        { tool: "get_my_prescriptions", success: true, result: {
+          prescriptions: [{ prescription_id: "rx1", items: [], status: "issued" }],
+        } },
+        { tool: "get_my_invoices", success: true, result: {
+          invoices: [{ invoice_id: "inv1", total: 120, patient_due: 120, status: "unpaid" }],
+        } },
+        { tool: "get_patient_appointments", success: true, result: {
+          appointments: [{ appointment_id: "a1", status: "confirmed", location: "Room A-204" }],
+        } },
+      ];
+      vi.mocked(api.assistant.sendMessage).mockResolvedValue(response);
+      renderPage();
+      await screen.findByLabelText("Message");
+      await startVoice();
+      emit({ type: "conversation.item.input_audio_transcription.completed", transcript: spoken });
+      emit({
+        type: "response.function_call_arguments.done", name: "patient_agent_turn",
+        call_id: "docs", arguments: JSON.stringify({ utterance: "Show a lab report" }),
+      });
+      expect(await screen.findByText("CBC")).toBeInTheDocument();
+      expect(api.assistant.sendMessage).toHaveBeenCalledTimes(1);
+      expect(api.assistant.sendMessage).toHaveBeenCalledWith("c1", { content: spoken, channel: "voice" });
+      expect(screen.getByRole("link", { name: "Map room A-204" })).toHaveAttribute(
+        "href", "/hospital-map?room=A-204",
+      );
+      const output = FakePeerConnection.last!.dc.sent.find((item) => item.item?.call_id === "docs");
+      expect(JSON.parse(output!.item.output).reply).toBe(response.assistant_message.content);
+      const filenames: string[] = [];
+      const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+        filenames.push(this.download);
+      });
+      const create = vi.fn(() => "blob:test");
+      vi.stubGlobal("URL", class extends URL {
+        static createObjectURL = create;
+        static revokeObjectURL = vi.fn();
+      });
+      try {
+        vi.mocked(fetch).mockImplementation(async (path) => new Response("%PDF-1.7", {
+          headers: {
+            "Content-Type": "application/pdf",
+            "Content-Disposition": 'attachment; filename="' + String(path).split("/").pop() + '"',
+          },
+        }));
+        const buttons = screen.getAllByRole("button", { name: /Download (PDF|slip)/i });
+        expect(buttons).toHaveLength(4);
+        for (const button of buttons) fireEvent.click(button);
+        await waitFor(() => expect(filenames.sort()).toEqual(["a1.pdf", "inv1.pdf", "lab1.pdf", "rx1.pdf"]));
+        expect(create).toHaveBeenCalledTimes(4);
+        for (const path of ["lab/lab1", "prescription/rx1", "invoice/inv1", "appointment/a1"]) {
+          expect(fetch).toHaveBeenCalledWith("/api/v1/documents/" + path + ".pdf", expect.anything());
+        }
+      } finally {
+        save.mockRestore();
+      }
+    });
+
     it("does not call the hospital agent for an unclear utterance and prefills the composer", async () => {
       renderPage();
       await screen.findByLabelText("Message");

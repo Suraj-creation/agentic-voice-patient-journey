@@ -26,6 +26,10 @@ def derive_outcome(agent_out: Any, tools: list[dict[str, Any]]) -> str:
         return "executed"
     if approval == "awaiting_confirmation" or agent_out.proposal_draft is not None:
         return "awaiting_confirmation"
+    if any(not t["success"] for t in tools) or agent_out.extracted_entities.get("partial_answer"):
+        return "partial"
+    if tools and all(t.get("source_count") == 0 for t in tools):
+        return "no_evidence"
     return "answered"
 
 
@@ -48,6 +52,12 @@ class TraceService:
             {
                 "tool": str(t.get("tool", "?")),
                 "success": bool(t.get("success", True)),
+                "section": t.get("section"),
+                "elapsed_ms": t.get("elapsed_ms"),
+                "source_count": len((t.get("result") or {}).get("citations") or [])
+                if "citations" in (t.get("result") or {})
+                else None,
+                "top_similarity": (t.get("result") or {}).get("top_similarity"),
                 "error_code": None
                 if t.get("success", True)
                 else str(t.get("error_type") or "error")[:64],

@@ -23,7 +23,9 @@ REALTIME_INSTRUCTIONS = (
     "For every patient utterance, call the patient_agent_turn tool with the patient's exact "
     "words, unchanged and untranslated. Never answer, advise, diagnose, book, confirm or decide "
     "anything yourself. When the tool returns the hospital agent's reply, read that reply to "
-    "the patient exactly, word for word, and add nothing."
+    "the patient exactly, word for word, and add nothing. Keep every question in a single "
+    "utterance together. Preserve room codes, times and document names. Download controls "
+    "are in chat. Never claim to have downloaded or sent a file."
 )
 
 PATIENT_AGENT_TURN_TOOL: dict[str, Any] = {

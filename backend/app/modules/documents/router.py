@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.dependencies import require_roles
 from app.core.exceptions import NotFoundError
+from app.core.hospital_time import to_hospital
 from app.db.session import get_db
 from app.modules.appointments.service import AppointmentService
 from app.modules.auth.models import User, UserRole
@@ -59,9 +60,13 @@ def download(
         raise NotFoundError("Document not found.")
     when = getattr(row, stamp)
     name = {"lab": "lab-report", "appointment": "appointment-slip"}.get(kind, kind)
-    filename = f"{name}-{when.date().isoformat() if when else doc_id}.pdf"
+    day = to_hospital(when).date().isoformat() if when else "undated"
+    filename = f"{name}-{day}-{str(doc_id)[:8]}.pdf"
     return Response(
         build(patient, row),
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store",
+        },
     )

@@ -8,6 +8,7 @@ from app.core.dependencies import get_current_user, require_roles
 from app.core.rate_limit import require_ai_rate_limit
 from app.db.session import get_db
 from app.modules.auth.models import User, UserRole
+from app.modules.navigation.service import list_rooms, match_rooms, room_reference
 from app.modules.rag import topics as kb_topics
 from app.modules.rag.ingestion import KnowledgeIngestionService
 from app.modules.rag.retriever import RAGRetriever
@@ -78,7 +79,11 @@ def query_knowledge_base(
         top_k=payload.top_k,
         min_similarity=payload.min_similarity,
     )
-    if not sufficient:
+    matches = match_rooms(payload.query, list_rooms(db)) if room_reference(payload.query) else []
+    if len(matches) > 1:
+        choices = " or ".join(f"{room.code} ({room.name})" for room in matches)
+        answer = f"That room number appears in more than one block. Did you mean {choices}?"
+    elif not sufficient:
         answer = (
             "I do not have sufficient hospital policy information in the knowledge base to answer "
             "that reliably. Please contact our hospital reception or clinical staff for assistance."

@@ -5,8 +5,9 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from secrets import compare_digest
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
@@ -28,8 +29,9 @@ from app.modules.followups.router import router as followups_router
 from app.modules.health.router import router as health_router
 from app.modules.journeys.router import router as journeys_router
 from app.modules.lab.router import router as lab_router
+from app.modules.navigation.router import router as hospital_map_router
 from app.modules.notifications.router import router as notifications_router
-from app.modules.notifications.scheduler import notification_poll_loop
+from app.modules.notifications.scheduler import notification_poll_loop, run_scheduled_maintenance
 from app.modules.observability.router import router as observability_router
 from app.modules.patients.router import router as patients_router
 from app.modules.pharmacy.router import router as pharmacy_router
@@ -55,7 +57,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         },
     )
     scheduler_task: asyncio.Task[None] | None = None
-    if settings.ENVIRONMENT != "test":
+    if settings.ENVIRONMENT != "test" and not settings.VERCEL:
         scheduler_task = asyncio.create_task(notification_poll_loop())
     yield
     if scheduler_task is not None:
@@ -117,11 +119,22 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     register_exception_handlers(app)
 
     api_prefix = settings.API_V1_PREFIX
+    if settings.CRON_SECRET:
+        @app.get(f"{api_prefix}/internal/scheduled-maintenance", include_in_schema=False)
+        def scheduled_maintenance(request: Request) -> dict[str, bool]:
+            expected = f"Bearer {settings.CRON_SECRET}".encode()
+            provided = request.headers.get("Authorization", "").encode()
+            if not compare_digest(provided, expected):
+                raise HTTPException(status_code=401, detail="Invalid scheduler authorization.")
+            run_scheduled_maintenance()
+            return {"completed": True}
+
     app.include_router(health_router, prefix=api_prefix)
     app.include_router(auth_router, prefix=api_prefix)
     app.include_router(patients_router, prefix=api_prefix)
     app.include_router(departments_router, prefix=api_prefix)
     app.include_router(doctors_router, prefix=api_prefix)
+    app.include_router(hospital_map_router, prefix=api_prefix)
     app.include_router(appointments_router, prefix=api_prefix)
     app.include_router(registrations_router, prefix=api_prefix)
     app.include_router(journeys_router, prefix=api_prefix)

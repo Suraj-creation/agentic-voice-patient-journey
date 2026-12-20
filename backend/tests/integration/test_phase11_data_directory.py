@@ -32,7 +32,7 @@ def test_seed_directory_is_rich_and_idempotent(db_session: Session) -> None:
         _count(db_session, Doctor),
         _count(db_session, DoctorAvailability),
     )
-    assert seed_directory.seed(db_session) == {"departments": 0, "doctors": 0, "availabilities": 0}
+    assert all(count == 0 for count in seed_directory.seed(db_session).values())
     assert counts == (
         _count(db_session, Department),
         _count(db_session, Doctor),

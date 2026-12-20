@@ -128,7 +128,9 @@ class NotificationService:
         stmt = select(Notification).where(Notification.delivery_status == DeliveryStatus.PENDING)
         if not include_future_for_demo:
             stmt = stmt.where(Notification.scheduled_at <= now)
-        due = list(db.scalars(stmt.order_by(Notification.scheduled_at.asc())).all())
+        due = list(
+            db.scalars(stmt.order_by(Notification.scheduled_at.asc()).with_for_update(skip_locked=True))
+        )
         for item in due:
             item.delivery_status = DeliveryStatus.DELIVERED
             item.delivered_at = now

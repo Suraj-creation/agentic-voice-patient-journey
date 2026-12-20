@@ -10,6 +10,7 @@ import { STAFF_ROLES } from "@/types/api";
 const PatientAuthPage = lazy(() => import("@/features/auth/PatientAuthPage").then((m) => ({ default: m.PatientAuthPage })));
 const StaffLoginPage = lazy(() => import("@/features/auth/StaffLoginPage").then((m) => ({ default: m.StaffLoginPage })));
 const LandingPage = lazy(() => import("@/features/landing/LandingPage").then((m) => ({ default: m.LandingPage })));
+const HospitalMapPage = lazy(() => import("@/features/navigation/HospitalMapPage").then((m) => ({ default: m.HospitalMapPage })));
 const AppointmentHistoryPage = lazy(() => import("@/features/patient/AppointmentHistoryPage").then((m) => ({ default: m.AppointmentHistoryPage })));
 const AssistantChatPage = lazy(() => import("@/features/patient/AssistantChatPage").then((m) => ({ default: m.AssistantChatPage })));
 const BookAppointmentPage = lazy(() => import("@/features/patient/BookAppointmentPage").then((m) => ({ default: m.BookAppointmentPage })));
@@ -61,6 +62,7 @@ export default function App() {
         <Routes>
           {/* Public Landing & Auth Routes */}
           <Route path="/" element={<LandingPage />} />
+          <Route path="/hospital-map" element={<HospitalMapPage />} />
           <Route path="/login" element={<PatientAuthPage />} />
           <Route path="/staff/login" element={<StaffLoginPage />} />
 

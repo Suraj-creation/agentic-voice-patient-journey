@@ -199,7 +199,7 @@ def test_scenario_i_multilingual_voice_hindi_kannada_bengali_and_tts_endpoint(
         json={
             "audio_base64": _encode_mock_speech(
                 {
-                    "transcript": "18 दिसंबर 11 AM को डॉ. शर्मा के साथ अपॉइंटमेंट बुक करें",
+                    "transcript": "18 दिसंबर 2026 11 AM को डॉ. शर्मा के साथ अपॉइंटमेंट बुक करें",
                     "confidence": 0.94,
                     "language": "hi",
                 }
@@ -253,7 +253,7 @@ def test_scenario_i_multilingual_voice_hindi_kannada_bengali_and_tts_endpoint(
         json={
             "audio_base64": _encode_mock_speech(
                 {
-                    "transcript": "18 ডিসেম্বর 10 AM ডা. রাও এর সাথে অ্যাপয়েন্টমেন্ট বুক করুন",
+                    "transcript": "18 ডিসেম্বর 2026 10 AM ডা. রাও এর সাথে অ্যাপয়েন্টমেন্ট বুক করুন",
                     "confidence": 0.92,
                     "language": "bn",
                 }

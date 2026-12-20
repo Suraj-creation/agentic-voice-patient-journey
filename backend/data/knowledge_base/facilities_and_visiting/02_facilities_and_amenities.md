@@ -4,7 +4,7 @@
 Patient and visitor parking is in Basement levels B1 and B2 (entry from Gate 1) with lifts to the Block A Ground Floor. Two-wheeler parking is at Gate 1 on the left. Parking is charged at the exit; outpatients can have their ticket validated at the Registration Desk in Block A. Emergency and ambulance vehicles use Gate 2 only.
 
 ## Cafeteria and food
-The Atrium Cafeteria (Block A, Ground Floor) serves meals and snacks daily from 7:00 AM to 9:00 PM. Inpatient meals are planned by the hospital dietitians and delivered to the bed; visitors should not bring food for patients on special diets.
+The Atrium Cafeteria (Block D, Ground Floor) serves meals and snacks daily from 7:00 AM to 9:00 PM. Inpatient meals are planned by the hospital dietitians and delivered to the bed; visitors should not bring food for patients on special diets.
 
 ## ATM, banking and payments
 An ATM is located in the Block A main lobby near the Registration Desk. Hospital counters accept cash, cards and UPI; see billing, insurance and payments for details.
@@ -22,4 +22,4 @@ Step-free access, accessible restrooms on every floor, reserved parking near Gat
 The Help Desk in the Block A main lobby gives directions and escorts. Lost and found is handled by the Security Office at Gate 1. Report a lost item the same day with your name, contact details and a description; found items are kept for 30 days.
 
 ## Other amenities
-Drinking water points and restrooms are on every floor. A multi-faith prayer room is on Block A Ground Floor. A small essentials kiosk is next to the cafeteria. Smoking and tobacco are prohibited throughout the campus.
+Drinking water points and restrooms are on every floor. A multi-faith prayer room is on the Ground Floor of Block D. A small essentials kiosk is next to the cafeteria. Smoking and tobacco are prohibited throughout the campus.

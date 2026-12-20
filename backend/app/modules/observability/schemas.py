@@ -8,6 +8,10 @@ class ToolOutcome(BaseModel):
     tool: str
     success: bool
     error_code: str | None = None
+    section: int | None = None
+    elapsed_ms: int | None = None
+    source_count: int | None = None
+    top_similarity: float | None = None
 
 
 class TraceRead(BaseModel):

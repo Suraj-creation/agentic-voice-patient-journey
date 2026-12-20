@@ -1,0 +1,252 @@
+.wayfinding {
+  --plan-paper: #ebf3ef;
+  --plan-grid: #d9e7e0;
+  --plan-ink: #18473f;
+  min-height: 100vh;
+  background: #f5f7f5;
+  color: var(--ink);
+}
+
+.wayfinding-shell { width: min(100% - 48px, 1472px); margin-inline: auto; }
+.wayfinding-header { border-bottom: 1px solid var(--line); background: white; }
+.wayfinding-header .wayfinding-shell {
+  display: flex; min-height: 68px; align-items: center; justify-content: space-between; gap: 16px;
+}
+.wayfinding-brand, .wayfinding-assistant, .wayfinding-back, .wayfinding-book {
+  display: inline-flex; align-items: center; gap: 8px; text-decoration: none;
+}
+.wayfinding-brand { font-size: 0.95rem; font-weight: 700; }
+.wayfinding-assistant, .wayfinding-book { font-weight: 700; color: var(--brand-800); }
+.wayfinding-back { color: var(--ink-3); font-size: 0.85rem; }
+.wayfinding-main { padding-top: 24px; }
+.wayfinding-top {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 350px);
+  align-items: end; gap: 24px; margin-block: 12px 28px;
+}
+.wayfinding-top h1 { font-size: clamp(2.5rem, 5vw, 4rem); line-height: 1.04; letter-spacing: -0.055em; font-weight: 730; }
+.wayfinding-top p { margin-top: 8px; color: var(--ink-2); }
+.wayfinding-search {
+  position: relative; display: flex; align-items: center; background: white;
+  border: 1px solid var(--line-strong); border-radius: 12px; min-height: 52px;
+}
+.wayfinding-search:focus-within { border-color: var(--brand-700); }
+.wayfinding-search label {
+  display: flex; flex: 1; min-width: 0; align-items: center; gap: 10px; padding-inline: 14px 4px;
+  color: var(--brand-800);
+}
+.wayfinding-search input { width: 100%; min-width: 0; height: 50px; background: transparent; color: var(--ink); }
+.wayfinding-search input:focus-visible { outline: none; }
+.wayfinding-search input::-webkit-search-cancel-button { display: none; }
+.wayfinding-icon {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px;
+  border-radius: 8px; color: var(--brand-800);
+}
+.wayfinding-icon:hover { background: var(--brand-50); }
+.wayfinding-results {
+  position: absolute; z-index: 5; inset: calc(100% + 8px) 0 auto;
+  max-height: min(55vh, 440px); overflow-y: auto; padding: 8px;
+  background: white; border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--elev-3);
+}
+.wayfinding-results > p { padding: 8px; }
+.wayfinding-results button {
+  width: 100%; padding: 8px; display: flex; align-items: center; gap: 10px; text-align: left; border-radius: 8px;
+}
+.wayfinding-results button:hover { background: var(--brand-50); }
+.wayfinding-results strong, .wayfinding-results small { display: block; }
+.wayfinding-results small { color: var(--ink-3); }
+
+.wayfinding-stops {
+  display: flex; align-items: center; gap: 16px; padding-block: 12px; margin-bottom: 20px;
+  border-block: 1px solid var(--line);
+}
+.wayfinding-stops h2 { flex-shrink: 0; font-size: 0.9rem; font-weight: 700; }
+.wayfinding-stops > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.wayfinding-stops button {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 7px 12px;
+  font-size: 0.8rem; color: var(--ink-2); border-radius: 8px; border: 1px solid var(--line-strong);
+  background: white;
+}
+.wayfinding-stops button:hover, .wayfinding-stops button[aria-pressed="true"] {
+  border-color: var(--brand-700); color: var(--brand-900); background: var(--brand-50);
+}
+
+.wayfinding-layout {
+  display: grid; grid-template-columns: 108px minmax(0, 1fr) 316px; align-items: start; gap: 16px;
+}
+.wayfinding-floors {
+  padding: 8px; border-radius: 12px; border: 1px solid var(--line); background: white;
+}
+.wayfinding-floors h2 { display: flex; align-items: center; gap: 6px; margin: 8px 6px 12px; font-size: 0.85rem; font-weight: 700; }
+.wayfinding-floors button {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 42px; padding: 4px 6px;
+  text-align: left; border-radius: 7px; font-size: 0.75rem; color: var(--ink-2);
+}
+.wayfinding-floors button span {
+  min-width: 25px; padding: 3px; text-align: center; font-weight: 750; font-variant-numeric: tabular-nums;
+  background: #eef2f0; border-radius: 5px;
+}
+.wayfinding-floors button:hover { background: var(--brand-50); }
+.wayfinding-floors button[aria-pressed="true"] { color: white; background: var(--brand-900); font-weight: 700; }
+.wayfinding-floors small { color: inherit; line-height: 1.2; }
+.wayfinding-floors button[aria-pressed="true"] span { background: rgb(255 255 255 / 0.16); }
+
+.wayfinding-board, .wayfinding-detail {
+  min-width: 0; border: 1px solid var(--line); border-radius: 14px; background: white;
+}
+.wayfinding-board-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px;
+}
+.wayfinding-board-heading h2, .wayfinding-detail h2 {
+  font-size: 1.35rem; line-height: 1.18; letter-spacing: -0.025em; font-weight: 740;
+}
+.wayfinding-board-heading p, .wayfinding-board-heading > span { color: var(--ink-3); font-size: 0.8rem; }
+.wayfinding-board-heading > span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.wayfinding-blueprint {
+  padding: 14px 20px 16px; background-color: var(--plan-paper);
+  background-image: linear-gradient(var(--plan-grid) 1px, transparent 1px), linear-gradient(90deg, var(--plan-grid) 1px, transparent 1px);
+  background-size: 20px 20px; border-block: 1px solid var(--plan-grid);
+}
+.wayfinding-orientation {
+  display: flex; align-items: center; gap: 5px; margin-bottom: 10px;
+  font-size: 0.75rem; font-weight: 700; color: var(--plan-ink);
+}
+.wayfinding-orientation span { font-size: 1rem; }
+.wayfinding-plan {
+  display: grid;
+  grid-template: "a b" 1fr "concourse concourse" min-content "c d" auto / minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px; position: relative;
+}
+.block-a { grid-area: a; }
+.block-b { grid-area: b; }
+.block-c { grid-area: c; }
+.block-d { grid-area: d; }
+.wayfinding-block {
+  min-width: 0; padding: 8px; background: rgb(255 255 255 / 0.72);
+  border: 1px solid #a3bdb4; border-radius: 8px;
+}
+.wayfinding-block[data-route="true"] {
+  border-color: var(--brand-700);
+  box-shadow: inset 0 0 0 1px var(--brand-700);
+}
+.wayfinding-block h3 {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: 4px; min-height: 24px; margin: 2px 2px 6px; color: var(--plan-ink);
+  font-size: 0.85rem; font-weight: 740;
+}
+.wayfinding-block small { font-size: 0.7rem; font-weight: 500; text-transform: capitalize; color: var(--ink-3); }
+.wayfinding-rooms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 98px), 1fr)); gap: 5px; }
+.wayfinding-room, .wayfinding-code, .wayfinding-legend li > span { color: var(--room-ink); background: var(--room-fill); }
+.is-arrival { --room-fill: #dcefe7; --room-line: #b2d9c7; --room-ink: #245c48; }
+.is-consultation { --room-fill: #e0eaf7; --room-line: #b9cde6; --room-ink: #264c76; }
+.is-diagnostics { --room-fill: #eee7f8; --room-line: #d7c7ed; --room-ink: #593e75; }
+.is-services { --room-fill: #f8ebd7; --room-line: #e6cfaa; --room-ink: #71501e; }
+.is-care { --room-fill: #f6e2e0; --room-line: #ebc3be; --room-ink: #803d37; }
+.wayfinding-room {
+  position: relative; display: flex; flex-direction: column; align-items: start; justify-content: start;
+  gap: 4px; min-height: 60px; padding: 6px; border: 1px solid var(--room-line);
+  border-radius: 5px; line-height: 1.15; text-align: left;
+}
+.wayfinding-room::after {
+  content: ""; position: absolute; inset: auto 8px -1px auto; width: 12px; height: 2px; background: var(--room-ink); opacity: 0.45;
+}
+.wayfinding-room span, .wayfinding-code {
+  font-family: ui-monospace, monospace; font-size: 0.78rem; font-weight: 750; white-space: nowrap;
+}
+.wayfinding-room strong { font-size: 0.75rem; font-weight: 650; overflow-wrap: anywhere; }
+.wayfinding-room:hover { border-color: var(--room-ink); }
+.wayfinding-room[aria-pressed="true"] {
+  color: white; background: var(--brand-900); border-color: var(--brand-900);
+  outline: 2px solid white; outline-offset: -4px;
+}
+.wayfinding-room[aria-pressed="true"]::after { background: white; }
+.wayfinding-no-rooms { padding: 10px 4px; color: var(--ink-3); font-size: 0.75rem; }
+.wayfinding-concourse {
+  grid-area: concourse; display: flex; justify-content: center; align-items: center; gap: 8px;
+  min-height: 40px; border-radius: 5px; border: 1px dashed #8fac9f; background: #f0f6f2;
+  font-size: 0.8rem; font-weight: 700; color: var(--plan-ink);
+}
+.wayfinding-concourse[data-route="true"] { border-color: var(--brand-700); background: #d7ece2; }
+.wayfinding-entrance {
+  display: flex; justify-content: center; align-items: center; gap: 5px; margin-top: 12px;
+  color: var(--plan-ink); font-size: 0.75rem; font-weight: 700;
+}
+.wayfinding-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 13px 16px; color: var(--ink-2); }
+.wayfinding-legend li { display: inline-flex; align-items: center; gap: 5px; font-size: 0.72rem; }
+.wayfinding-legend li > span { width: 11px; height: 11px; border: 1px solid var(--room-line); border-radius: 3px; }
+
+.wayfinding-detail { padding: 18px; }
+.wayfinding-room-heading {
+  display: flex; gap: 8px; align-items: center; margin-bottom: 10px; font-size: 0.8rem; color: var(--ink-3);
+}
+.wayfinding-code { display: inline-block; padding: 4px 7px; border: 1px solid var(--room-line); border-radius: 5px; }
+.wayfinding-location, .wayfinding-department {
+  display: flex; align-items: center; gap: 6px; margin-block: 9px; color: var(--brand-800);
+  font-size: 0.84rem; font-weight: 700;
+}
+.wayfinding-purpose { margin-block: 12px; color: var(--ink-2); font-size: 0.9rem; line-height: 1.48; }
+.wayfinding-doctor {
+  display: flex; gap: 9px; align-items: center; padding: 10px; border: 1px solid var(--line);
+  background: var(--surface-2); border-radius: 9px; margin-top: 12px; font-size: 0.85rem;
+}
+.wayfinding-doctor-icon {
+  display: grid; place-items: center; min-width: 34px; min-height: 34px;
+  border-radius: 8px; background: var(--brand-100); color: var(--brand-800);
+}
+.wayfinding-doctor strong, .wayfinding-doctor span { display: block; }
+.wayfinding-doctor span { font-size: 0.75rem; color: var(--ink-3); }
+.wayfinding-doctor-select { display: grid; gap: 5px; color: var(--ink-2); font-size: 0.8rem; }
+.wayfinding-directions, .wayfinding-availability { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
+.wayfinding-detail h3 { display: flex; gap: 6px; align-items: center; font-weight: 740; font-size: 0.9rem; }
+.wayfinding-directions ol {
+  list-style: decimal; padding-left: 18px; display: grid; gap: 7px;
+  margin-top: 10px; font-size: 0.8rem; color: var(--ink-2);
+}
+.wayfinding-directions li { padding-left: 4px; }
+.wayfinding-directions li::marker { font-weight: 750; color: var(--brand-800); }
+.wayfinding-slot-controls { display: flex; align-items: end; gap: 6px; margin-block: 10px; }
+.wayfinding-slot-controls label { display: grid; flex: 1; min-width: 0; gap: 4px; color: var(--ink-2); font-size: 0.75rem; }
+.wayfinding-slot-controls input, .wayfinding-doctor-select select {
+  width: 100%; min-height: 40px; padding: 6px 8px; border: 1px solid var(--line-strong);
+  border-radius: 7px; color: var(--ink); background: white; font-size: 0.85rem;
+}
+.wayfinding-slot-status, .wayfinding-caption { font-size: 0.75rem; color: var(--ink-3); }
+.wayfinding-caption { margin-top: 8px; }
+.wayfinding-slots { display: flex; flex-wrap: wrap; gap: 5px; max-height: 120px; overflow-y: auto; }
+.wayfinding-slots li {
+  padding: 4px 6px; border: 1px solid #b2d9c7; border-radius: 5px; background: #e9f6ef;
+  font-size: 0.75rem; color: #245c48; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.wayfinding-book { margin-top: 10px; min-height: 36px; font-size: 0.85rem; }
+.wayfinding-room-placeholder { padding: 24px 0; color: var(--ink-3); font-size: 0.85rem; }
+.wayfinding-room-placeholder h2 { margin-block: 12px 6px; color: var(--ink); }
+.wayfinding-state { padding: 24px; border: 1px solid var(--line); background: white; border-radius: 12px; }
+.wayfinding-state button { margin-top: 10px; text-decoration: underline; color: var(--brand-800); }
+.wayfinding-footer { display: flex; align-items: center; gap: 6px; padding-block: 22px; color: var(--ink-3); font-size: 0.8rem; }
+
+@media (max-width: 1100px) {
+  .wayfinding-layout { grid-template-columns: 84px minmax(0, 1fr) minmax(238px, 27%); gap: 10px; }
+  .wayfinding-floors button { gap: 4px; padding-inline: 3px; }
+  .wayfinding-blueprint { padding-inline: 12px; }
+  .wayfinding-detail { padding: 14px; }
+}
+@media (max-width: 850px) {
+  .wayfinding-layout { grid-template-columns: minmax(0, 1fr) minmax(232px, 34%); gap: 12px; }
+  .wayfinding-floors { grid-column: 1 / -1; display: flex; align-items: center; overflow-x: auto; }
+  .wayfinding-floors h2 { flex-shrink: 0; margin: 4px 10px 4px 4px; }
+  .wayfinding-floors button { width: 42px; min-width: 42px; min-height: 40px; justify-content: center; }
+  .wayfinding-floors small { display: none; }
+}
+@media (max-width: 640px) {
+  .wayfinding-shell { width: calc(100% - 28px); }
+  .wayfinding-header .wayfinding-shell { min-height: 60px; }
+  .wayfinding-brand { font-size: 0.75rem; max-width: 215px; }
+  .wayfinding-assistant { font-size: 0.75rem; white-space: nowrap; }
+  .wayfinding-assistant svg { display: none; }
+  .wayfinding-top { grid-template-columns: 1fr; gap: 14px; margin-bottom: 18px; }
+  .wayfinding-stops { align-items: start; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+  .wayfinding-stops > div { gap: 6px; }
+  .wayfinding-stops button { min-height: 40px; padding-inline: 7px; }
+  .wayfinding-layout { grid-template-columns: 1fr; }
+  .wayfinding-board-heading { padding: 12px; }
+  .wayfinding-room { min-height: 62px; }
+}

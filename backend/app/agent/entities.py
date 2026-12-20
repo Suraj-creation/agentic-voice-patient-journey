@@ -354,7 +354,7 @@ def resolve_booking_entities(
 
     slot_index: int | None = None
     slot_m = SLOT_NUM_RE.search(clean)
-    if slot_m:
+    if slot_m and len(slot_m.group(1)) <= 2 and 1 <= int(slot_m.group(1)) <= 20:
         slot_index = int(slot_m.group(1))
     elif ord_m := (ORDINAL_RE.search(clean) or BARE_ORDINAL_RE.search(clean)):
         slot_index = ORDINALS[ord_m.group(1).lower()]

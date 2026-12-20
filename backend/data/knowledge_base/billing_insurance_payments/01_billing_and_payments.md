@@ -1,7 +1,7 @@
 # Billing, Estimates and Payments
 
 ## Billing counters
-The Billing and Cashier Counter is on the Ground Floor of Block A and is open daily from 8:00 AM to 8:00 PM. Inpatient bills are settled at the discharge billing desk, which is staffed around the clock for discharges.
+The Billing and Cashier Counter is open daily from 8:00 AM to 8:00 PM. Inpatient bills are settled at the discharge billing desk, which is staffed around the clock for discharges.
 
 ## Payment methods
 Accepted at all counters: cash, debit and credit cards, UPI, and net banking or payment links on the patient portal. Cheques are not accepted. A receipt is issued for every payment.

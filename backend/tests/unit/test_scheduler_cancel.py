@@ -4,7 +4,7 @@ from app.modules.notifications import scheduler
 
 
 def test_poll_loop_stops_when_cancelled(monkeypatch) -> None:
-    monkeypatch.setattr(scheduler, "_tick", lambda: None)
+    monkeypatch.setattr(scheduler, "run_scheduled_maintenance", lambda: None)
 
     async def run() -> None:
         task = asyncio.create_task(scheduler.notification_poll_loop(interval_seconds=60))

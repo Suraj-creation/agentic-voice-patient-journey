@@ -78,6 +78,7 @@ import type {
   VoiceConsentRead,
 } from "@/types/api";
 import type { HealthResponse } from "@/types/health";
+import type { HospitalMap, MapSlot } from "@/types/hospitalMap";
 
 const API_BASE = "/api/v1";
 const TOKEN_KEY = "pja_access_token";
@@ -150,18 +151,31 @@ async function downloadDocument(kind: DocumentKind, id: string): Promise<void> {
   const res = await fetch(`${API_BASE}/documents/${kind}/${encodeURIComponent(id)}.pdf`, { headers });
   if (!res.ok) throw new ApiError(res.status, `Could not download the document (${res.status})`);
   const blob = await res.blob();
+  if (blob.type.split(";")[0] !== "application/pdf" || blob.size === 0) {
+    throw new Error("The server did not return a PDF. Please try again.");
+  }
   const match = /filename="?([^";]+)"?/.exec(res.headers.get("Content-Disposition") ?? "");
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = match?.[1] ?? `${kind}.pdf`;
   document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  try {
+    a.click();
+  } finally {
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 export const api = {
+  hospitalMap: {
+    get: () => request<HospitalMap>("/hospital-map"),
+    slots: (doctorId: string, targetDate: string, signal?: AbortSignal) => {
+      const params = new URLSearchParams({ doctor_id: doctorId, target_date: targetDate });
+      return request<MapSlot[]>(`/hospital-map/slots?${params}`, { signal, cache: "no-store" });
+    },
+  },
   documents: { download: downloadDocument },
   health: {
     check: () => request<HealthResponse>("/health"),

@@ -1,16 +1,25 @@
-from datetime import date
+import base64
+import json
+from datetime import date, timedelta
+from io import BytesIO
 
 import pytest
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.security import create_access_token
 from app.db.base import utc_now
+from app.modules.appointments.models import Appointment, AppointmentStatus
 from app.modules.auth.models import User, UserRole
 from app.modules.billing.models import Invoice
+from app.modules.doctors.models import Doctor
 from app.modules.lab.models import LabOrder, LabOrderStatus, LabResult
+from app.modules.observability.models import AgentTurnTrace
 from app.modules.patients.models import Patient
 from app.modules.pharmacy.models import Prescription, PrescriptionStatus
+from app.scripts import seed_directory
 
 URL = "/api/v1/documents"
 
@@ -134,3 +143,94 @@ def test_appointment_slip_pdf_own_only(client: TestClient, world, db_session: Se
     assert "appointment-slip" in ok.headers["content-disposition"]
     other = client.get(f"{URL}/appointment/{appt.id}.pdf", headers=_h(world["u2"]))
     assert other.status_code == 404
+
+
+@pytest.mark.parametrize("channel", ["text", "voice", "realtime"])
+def test_document_request_to_verified_pdfs(client, db_session, world, channel):
+    seed_directory.seed(db_session)
+    appt = Appointment(
+        patient_id=world["lab"].patient_id,
+        doctor_id=db_session.scalar(select(Doctor.id).where(Doctor.doctor_code == "DOC-CARDIO-01")),
+        scheduled_at=utc_now() + timedelta(days=4),
+        status=AppointmentStatus.CONFIRMED,
+        duration_minutes=20,
+    )
+    db_session.add(appt)
+    db_session.commit()
+    headers = _h(world["u1"])
+    base = "/api/v1/assistant"
+    conv = client.post(f"{base}/conversations", headers=headers, json={}).json()["id"]
+    path = f"{base}/conversations/{conv}"
+    text = "Download my lab report, prescription, invoice and appointment slip"
+    if channel == "realtime":
+        text = "Show all my documents"
+    if channel != "text":
+        consent = f"{base}/voice/consent"
+        notice = client.get(consent, headers=headers).json()["notice_id"]
+        client.put(consent, headers=headers, json={"notice_id": notice, "granted": True})
+    if channel == "voice":
+        payload = json.dumps({"transcript": text, "confidence": 0.96, "language": "en"}).encode()
+        response = client.post(
+            f"{path}/voice",
+            headers=headers,
+            json={
+                "audio_base64": base64.b64encode(payload).decode(),
+                "mime_type": "application/json",
+            },
+        )
+        assert response.status_code == 201, response.text
+        body = response.json()
+        msg = body["turn"]["assistant_message"]
+        audio = json.loads(base64.b64decode(body["assistant_audio"]["audio_base64"]))
+        assert audio["text"] == msg["content"]
+    else:
+        response = client.post(
+            f"{path}/messages",
+            headers=headers,
+            json={"content": text, "channel": "voice" if channel == "realtime" else "text"},
+        )
+        assert response.status_code == 201, response.text
+        msg = response.json()["assistant_message"]
+    assert not msg["action_proposal"]
+    assert "600 rupees" in msg["content"] and "A-204" in msg["content"]
+    assert str(world["hidden"].id) not in json.dumps(msg)
+    history = client.get(f"{path}/messages", headers=headers).json()
+    assert history[-1]["tool_results_json"] == msg["tool_results_json"]
+    trace = db_session.scalar(select(AgentTurnTrace))
+    assert trace.channel == ("text" if channel == "text" else "voice")
+    assert trace.tool_count == 4 and trace.failed_tool_count == 0
+    assert all(tool["elapsed_ms"] >= 0 for tool in trace.tools_json)
+    assert {tool["section"] for tool in trace.tools_json} == {1, 2, 3, 4}
+    assert "Atorvastatin" not in str(trace.tools_json)
+    results = {t["tool"]: t["result"] for t in msg["tool_results_json"] if t["success"]}
+    expected = [
+        ("lab", "get_released_lab_results", "orders", "order_id", ["Lipid Profile", "LDL", "138"]),
+        (
+            "prescription",
+            "get_my_prescriptions",
+            "prescriptions",
+            "prescription_id",
+            ["Atorvastatin", "10 mg"],
+        ),
+        ("invoice", "get_my_invoices", "invoices", "invoice_id", ["INR 1,000", "INR 600"]),
+        (
+            "appointment",
+            "get_patient_appointments",
+            "appointments",
+            "appointment_id",
+            ["Dr. Ananya Rao", "A-204", "2nd Floor"],
+        ),
+    ]
+    for kind, tool, key, field, facts in expected:
+        doc_id = results[tool][key][0][field]
+        url = f"{URL}/{kind}/{doc_id}.pdf"
+        pdf = client.get(url, headers=headers)
+        assert pdf.status_code == 200 and pdf.headers["content-type"] == "application/pdf"
+        assert "no-store" in pdf.headers["cache-control"]
+        assert doc_id[:8] in pdf.headers["content-disposition"]
+        reader = PdfReader(BytesIO(pdf.content), strict=True)
+        extracted = " ".join(page.extract_text() for page in reader.pages)
+        assert all(fact in extracted for fact in ["ASHA", "asha Test", *facts]), extracted
+        assert client.get(url, headers=_h(world["u2"])).status_code == 404
+        assert client.get(url, headers=_h(world["staff"])).status_code == 403
+        assert client.get(url).status_code == 401

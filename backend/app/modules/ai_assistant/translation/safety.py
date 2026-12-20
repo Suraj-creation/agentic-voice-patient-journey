@@ -1,10 +1,12 @@
 import re
 from dataclasses import dataclass
+from unicodedata import decimal
 
 from app.core.exceptions import ValidationDomainError
 
 # Numbers, time tokens, and clinical dosage units that must never be silently altered.
 _NUMBER_TOKEN_PATTERN = re.compile(r"\b\d+(?:[:./-]\d+)?\b")
+_ROOM_CODE = re.compile(r"\b[A-D]-(?:B\d{2}|\d{3})\b")
 _DOSAGE_UNIT_PATTERN = re.compile(
     r"\b(\d+(?:\.\d+)?)\s*(mg|mcg|ml|g|iu|tablets?|capsules?)\b", re.I
 )
@@ -24,6 +26,11 @@ class TranslationValidationResult:
     is_valid: bool
     reason: str | None = None
     safe_text: str = ""
+
+
+def _decimal_digits(text: str) -> str:
+    """Compare equivalent Unicode decimal digits without altering the displayed translation."""
+    return "".join(str(decimal(ch)) if ch.isdecimal() else ch for ch in text)
 
 
 class TranslationSafetyValidator:
@@ -50,12 +57,19 @@ class TranslationSafetyValidator:
         if source_language == target_language:
             return TranslationValidationResult(is_valid=True, safe_text=clean_tgt)
 
+        if _ROOM_CODE.findall(clean_src) != _ROOM_CODE.findall(clean_tgt):
+            return TranslationValidationResult(
+                is_valid=False, reason="room_code_mismatch", safe_text=clean_src
+            )
+
+        numeric_src = _decimal_digits(clean_src)
+        numeric_tgt = _decimal_digits(clean_tgt)
         # 1. Verify dosage measurements if present in source
         src_dosages = [
-            (m.group(1), m.group(2).lower()) for m in _DOSAGE_UNIT_PATTERN.finditer(clean_src)
+            (m.group(1), m.group(2).lower()) for m in _DOSAGE_UNIT_PATTERN.finditer(numeric_src)
         ]
         if src_dosages:
-            tgt_numbers = set(_NUMBER_TOKEN_PATTERN.findall(clean_tgt))
+            tgt_numbers = set(_NUMBER_TOKEN_PATTERN.findall(numeric_tgt))
             for amount, _unit in src_dosages:
                 if amount not in tgt_numbers:
                     return TranslationValidationResult(
@@ -65,8 +79,8 @@ class TranslationSafetyValidator:
                     )
 
         # 2. Verify all numeric facts (hours, dates, limits) are preserved
-        src_numbers = set(_NUMBER_TOKEN_PATTERN.findall(clean_src))
-        tgt_numbers = set(_NUMBER_TOKEN_PATTERN.findall(clean_tgt))
+        src_numbers = set(_NUMBER_TOKEN_PATTERN.findall(numeric_src))
+        tgt_numbers = set(_NUMBER_TOKEN_PATTERN.findall(numeric_tgt))
         if src_numbers and not src_numbers.issubset(tgt_numbers):
             missing = sorted(src_numbers - tgt_numbers)
             return TranslationValidationResult(

@@ -241,7 +241,7 @@ _PATTERNS: tuple[tuple[AgentIntent, re.Pattern[str]], ...] = tuple(
         (
             AgentIntent.MESSAGE_CARE_TEAM,
             rf"\b(message|text|write to|send (a |an )?(message|note|question)( to)?|contact|inform|let know|"
-            rf"tell|ask|notify|email)\b.{{0,25}}\b{_TEAM}|"
+            rf"tell(?! me\b)|ask|notify|email)\b.{{0,25}}\b{_TEAM}|"
             rf"question (for|to) (the |my )?{_TEAM}|"
             r"\b(send|write|leave|drop) (a |an )?(message|note)\b|"
             r"\bnurse\b.{0,20}\b(call|help|come)\b",
@@ -281,6 +281,8 @@ def detect_agent_intent(text: str) -> AgentIntent:
         return AgentIntent.SMALL_TALK
     if _MEDICAL_ASK_RE.search(lower):
         return AgentIntent.MEDICAL_CONCERN
+    if re.search(r"\b(?:tell me about|profile of|details (?:for|about))\s+dr\.?\s", lower):
+        return AgentIntent.FIND_DOCTOR
 
     for intent, pattern in _PATTERNS:
         if pattern.search(lower):

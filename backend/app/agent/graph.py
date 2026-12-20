@@ -20,10 +20,17 @@ from app.agent.intent import (
     legacy_assistant_intent,
     parse_agent_intent,
 )
-from app.agent.locations import has_location_cue, location_reply
+from app.agent.locations import (
+    has_location_cue,
+    is_navigation_request,
+    location_reply,
+    room_block_followup,
+    stage_directions,
+)
 from app.agent.planner import AgentPlanner
 from app.agent.policies import ToolPermissionPolicy
 from app.agent.prompts import build_system_prompt
+from app.agent.questions import Answers, Plan, Question, plan_questions
 from app.agent.state import AgentState
 from app.agent.tool_registry import AgentToolRegistry, ToolExecutionContext
 from app.agent.tools.knowledge_tools import suggest_topics
@@ -41,7 +48,9 @@ from app.modules.ai_assistant.providers.mock import MockLLMProvider
 from app.modules.appointments.models import Appointment, AppointmentStatus
 from app.modules.doctors.models import Doctor
 from app.modules.journeys.models import JourneyStatus
+from app.modules.navigation.service import appointment_directions, destination
 from app.modules.patients.service import PatientService
+from app.modules.rag.lexical import section_hint
 
 _FAQ_MARKERS = (
     "hours",
@@ -113,22 +122,26 @@ def _format_slot_list(slots: list[dict[str, Any]], limit: int = _MAX_OFFERED_SLO
     return f"{labels} (and {extra} more)" if extra > 0 else labels
 
 
-def _appointments_reply(active: list[dict[str, Any]]) -> str:
+def _appointments_reply(
+    active: list[dict[str, Any]], ctx: ToolExecutionContext | None = None
+) -> str:
     """Upcoming visits, soonest first, each with the doctor and the time."""
     active = sorted(active, key=lambda a: a["scheduled_at"])
 
     def one(a: dict[str, Any]) -> str:
         who = a.get("doctor_name") or "your doctor"
         tail = "" if a.get("status") == "confirmed" else f" ({a['status']})"
-        return f"{who} on {_format_when(a['scheduled_at'])}{tail}"
+        location = appointment_directions(ctx.db, a.get("doctor_id")) if ctx else ""
+        return f"{who} on {_format_when(a['scheduled_at'])}{tail}.{location}"
 
     if len(active) == 1:
-        return f"You have one upcoming appointment: {one(active[0])}. Would you like to change it?"
-    lines = "; ".join(one(a) for a in active[:4])
-    more = f", and {len(active) - 4} more" if len(active) > 4 else ""
+        return (
+            f"You have one upcoming appointment with {one(active[0])} Would you like to change it?"
+        )
+    lines = " ".join(one(a) for a in active[:4])
+    more = f" There are {len(active) - 4} more under Appointments." if len(active) > 4 else ""
     return (
-        f"You have {len(active)} upcoming appointments: {lines}{more}. "
-        "Would you like to change any?"
+        f"You have {len(active)} upcoming appointments. {lines}{more} Would you like to change any?"
     )
 
 
@@ -182,8 +195,8 @@ def _already_booked_reply(ctx: ToolExecutionContext) -> str:
         return "There is nothing waiting for confirmation. How can I help?"
     return (
         "That appointment is already booked, so there is nothing more to confirm: "
-        f"{_booked_summary(ctx.db, appt.doctor_id, appt.scheduled_at.isoformat())}. "
-        "You will find it under Appointments."
+        f"{_booked_summary(ctx.db, appt.doctor_id, appt.scheduled_at.isoformat())}."
+        f"{appointment_directions(ctx.db, appt.doctor_id)} You will find it under Appointments."
     )
 
 
@@ -446,6 +459,13 @@ def _classify(
     # An explicit diagnosis / medicine ask can never be talked away by the classifier.
     if det == AgentIntent.MEDICAL_CONCERN:
         intent = AgentIntent.MEDICAL_CONCERN
+    elif section_hint(english_text) and intent in {
+        AgentIntent.GENERAL_GUIDANCE,
+        AgentIntent.CHECK_BILLS,
+        AgentIntent.CHECK_LAB_RESULTS,
+        AgentIntent.CHECK_PRESCRIPTIONS,
+    }:
+        intent = AgentIntent.RETRIEVE_HOSPITAL_INFO
     if intent == AgentIntent.SUBMIT_REGISTRATION:
         intent = AgentIntent.REGISTER_PATIENT
     if intent in {AgentIntent.FIND_DOCTOR, AgentIntent.GENERAL_GUIDANCE} and has_location_cue(
@@ -484,6 +504,142 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
             "final_response": reply,
             "extracted_entities": entities,
         }
+
+    ctx: ToolExecutionContext | None = cfg.get("ctx")
+    if ctx and (not flow or flow["type"] not in care_flows.MULTI_STEP_FLOWS):
+        remaining = entities.pop("_remaining_reads", [])
+        previous_doctor = entities.pop("_read_doctor", None)
+        previous_service = entities.pop("_read_service", None)
+        resume = bool(
+            remaining
+            and re.fullmatch(
+                r"(?:please )?(?:continue|go on|show (?:me )?the rest)[.! ]*", english_text, re.I
+            )
+        )
+        if resume:
+            plan = Plan([Question(**item) for item in remaining])
+        else:
+            plan = plan_questions(english_text)
+        if (
+            plan
+            and state.get("pending_action")
+            and len(plan.questions) == 1
+            and plan.questions[0].kind == "slots"
+            and not plan.booking
+        ):
+            plan = None
+        if plan:
+            if plan.booking and (
+                state.get("pending_action") or entities.get("_prior_booking_active")
+            ):
+                plan.questions.append(Question("action", plan.booking))
+                plan.booking = None
+            fc = care_flows.FlowContext(
+                registry=cfg["registry"],
+                ctx=ctx,
+                text=english_text,
+                timezone_name=timezone_name,
+                reference_now=reference_now,
+                speech_confidence=speech_confidence,
+            )
+            answers = Answers(fc, state.get("current_journey_stage"), state["max_steps"])
+            if resume:
+                answers.service = previous_service
+                if previous_doctor:
+                    answers.doctors = [previous_doctor]
+            reply = answers.run(plan)
+            if answers.remaining:
+                entities["_remaining_reads"] = [vars(q) for q in answers.remaining]
+                entities["_read_service"] = answers.service
+                if len(answers.doctors) == 1:
+                    entities["_read_doctor"] = answers.doctors[0]
+            entities.update(
+                _assistant_intent=AssistantIntent.GENERAL_GUIDANCE.value,
+                _skip_llm_rewrite=True,
+                _skip_translation=answers.protected,
+                answer_sections=len(answers.sections),
+                partial_answer=answers.partial,
+            )
+            update = {
+                "current_intent": AgentIntent.GENERAL_GUIDANCE.value,
+                "current_task": "Answer hospital questions",
+                "extracted_entities": entities,
+                "tool_results": fc.records,
+                "executed_tools": [{"tool_name": r["tool"], "arguments": {}} for r in fc.records],
+                "step_count": len(fc.records),
+                "activity_status": fc.activities,
+                "final_response": reply,
+                "remaining_subtasks": [q.kind for q in answers.remaining],
+                "last_successful_operation": next(
+                    (r["tool"] for r in reversed(fc.records) if r["success"]), None
+                ),
+            }
+            if answers.offered and not (
+                plan.booking or answers.remaining or state.get("pending_action")
+            ):
+                selected = answers.offered[0]
+                for key in ("preferred_time", "time_window", "doctor_name", "_offered_doctors"):
+                    entities.pop(key, None)
+                _offer_slots(entities, answers.offered)
+                entities["_doctor_id"] = selected["doctor_id"]
+                entities["_doctor_name"] = selected["doctor_name"]
+                entities["preferred_date"] = _local_date_iso(selected["scheduled_at"])
+                entities["_assistant_intent"] = AssistantIntent.CHECK_AVAILABILITY.value
+                update["current_intent"] = AgentIntent.BOOK_APPOINTMENT.value
+            if plan.booking:
+                if len(fc.records) + 3 > state["max_steps"] or answers.protected or answers.partial:
+                    entities["partial_answer"] = True
+                    update["final_response"] += "\n\nPlease ask separately to start the booking."
+                else:
+                    # The ordinary booking planner alone can stage the proposal. A compound
+                    # request never serves as confirmation for a previous proposal.
+                    booking = resolve_booking_entities(
+                        plan.booking, timezone_name=timezone_name, reference_now=reference_now
+                    )
+                    entities.update(
+                        _assistant_intent=AssistantIntent.BOOK_APPOINTMENT.value,
+                        _read_summary=reply,
+                        doctor_name=booking.doctor_name,
+                        department_or_specialisation=booking.department_or_specialisation,
+                        preferred_date=booking.preferred_date.isoformat()
+                        if booking.preferred_date
+                        else None,
+                        preferred_time=booking.preferred_time,
+                        time_window=booking.time_window,
+                    )
+                    if (
+                        not booking.doctor_name
+                        and not booking.department_or_specialisation
+                        and len(answers.doctors) == 1
+                    ):
+                        entities["doctor_name"] = answers.doctors[0]["full_name"]
+                    update.update(
+                        current_intent=AgentIntent.BOOK_APPOINTMENT.value, final_response=None
+                    )
+            return update
+    previous = next(
+        (m.content for m in reversed(cfg.get("history", [])) if m.role in {"patient", "user"}), ""
+    )
+    navigation_query = room_block_followup(english_text, previous)
+    if ctx is not None and is_navigation_request(navigation_query):
+        patient_id = UUID(state["patient_id"]) if state.get("patient_id") else None
+        located = location_reply(
+            ctx.db,
+            navigation_query,
+            patient_id=patient_id,
+            stage=state.get("current_journey_stage"),
+        )
+        if located:
+            entities["_navigation_reply"] = located
+            entities["_assistant_intent"] = AssistantIntent.HOSPITAL_FAQ.value
+            if flow is not None:
+                entities["_flow"] = flow
+            return {
+                "current_intent": AgentIntent.RETRIEVE_HOSPITAL_INFO.value,
+                "current_task": "Hospital directions",
+                "normalized_english_input": navigation_query,
+                "extracted_entities": entities,
+            }
 
     resolved_en = resolve_booking_entities(
         english_text, timezone_name=timezone_name, reference_now=reference_now
@@ -1520,6 +1676,8 @@ def plan_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         if "final_response" in booking_plan:
             entities.update(booking_plan.get("entities_update") or {})
             reply = booking_plan["final_response"]
+            if cfg.get("ctx") is not None and entities.get("_offered_now"):
+                reply += appointment_directions(cfg["ctx"].db, entities.get("_doctor_id"))
             if entities.get("_filler") and booking_plan.get("needs_clarification"):
                 reply = f"Take your time. {reply}"
             return {
@@ -1638,6 +1796,7 @@ def execute_tool_node(state: AgentState, config: RunnableConfig) -> dict[str, An
     executed = [*state["executed_tools"], {"tool_name": tool_name, "arguments": tool_args}]
     tool_entry: dict[str, Any] = {
         "tool": tool_name,
+        "elapsed_ms": res.elapsed_ms,
         "success": res.success,
         "summary": res.summary,
         "result": res.data,
@@ -1772,6 +1931,7 @@ def _observe_booking_tool(
                 "final_response": msg,
             }
         draft = data.get("pending_action") or {}
+        location = appointment_directions(ctx.db, draft.get("doctor_id")) if ctx else ""
         entities.pop("_offered_slots", None)
         entities.pop("_offered_now", None)
         return {
@@ -1780,7 +1940,7 @@ def _observe_booking_tool(
             "approval_status": "awaiting_confirmation",
             "final_response": (
                 f"{draft.get('doctor_name') or 'The doctor'} is available on "
-                f"{_format_when(str(draft.get('scheduled_at_utc') or ''))}. "
+                f"{_format_when(str(draft.get('scheduled_at_utc') or ''))}.{location} "
                 "I have not booked it yet. Shall I go ahead and book it? "
                 "You can also tell me a different date or time."
             ),
@@ -1798,6 +1958,8 @@ def _observe_booking_tool(
                 where = _booked_summary(ctx.db, appt["doctor_id"], appt["scheduled_at"])
             else:
                 where = _format_when(appt.get("scheduled_at", ""))
+            visit_directions = appointment_directions(ctx.db, appt.get("doctor_id")) if ctx else ""
+            check_in = destination(ctx.db, "A-003") if ctx else None
             return {
                 "extracted_entities": entities,
                 "pending_action": None,
@@ -1805,8 +1967,9 @@ def _observe_booking_tool(
                 "current_journey_stage": "APPOINTMENT",
                 "journey_id": appt.get("journey_id") or state.get("journey_id"),
                 "final_response": (
-                    f"{prefix}: {where}. You will find it under Appointments. "
-                    "Is there anything else I can help you with?"
+                    f"{prefix}: {where}.{visit_directions} You will find it under Appointments. "
+                    + (f"On arrival, check in first at {check_in}. " if check_in else "")
+                    + "Is there anything else I can help you with?"
                 ),
             }
         entities.pop("_available_slots", None)
@@ -1914,12 +2077,14 @@ def observe_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
                 entities["_skip_llm_rewrite"] = True
                 return {"extracted_entities": entities, **profile}
         if base_intent == AssistantIntent.SEARCH_DOCTORS:
-            summary = "; ".join(
-                f"{d['full_name']} ({d['specialisation']})"
-                if d["specialisation"] == d["department_name"]
-                else f"{d['full_name']} ({d['specialisation']}, {d['department_name']})"
-                for d in doctors[:5]
-            )
+            entries = []
+            for doctor in doctors[:5]:
+                speciality = doctor["specialisation"]
+                if doctor["department_name"] and doctor["department_name"] != speciality:
+                    speciality += f", {doctor['department_name']}"
+                location = f" at {doctor['location']}" if doctor.get("location") else ""
+                entries.append(f"{doctor['full_name']} ({speciality}){location}")
+            summary = "; ".join(entries)
             return {
                 "extracted_entities": entities,
                 "final_response": (
@@ -1970,7 +2135,7 @@ def observe_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
             }
         return {
             "extracted_entities": entities,
-            "final_response": _appointments_reply(active),
+            "final_response": _appointments_reply(active, ctx),
         }
 
     if tool_name == "cancel_appointment":
@@ -2007,8 +2172,9 @@ def observe_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
                 "current_journey_stage": "APPOINTMENT",
                 "final_response": (
                     f"Done, your appointment has been rescheduled to "
-                    f"{_format_when(str(appt.get('scheduled_at') or ''))}. "
-                    "Is there anything else I can help you with?"
+                    f"{_format_when(str(appt.get('scheduled_at') or ''))}."
+                    + (appointment_directions(ctx.db, appt.get("doctor_id")) if ctx else "")
+                    + " Is there anything else I can help you with?"
                 ),
             }
         return {
@@ -2028,6 +2194,11 @@ def observe_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
             "extracted_entities": entities,
             "final_response": (
                 f"Your current journey stage is {data['current_stage']} (status: {data['status']})."
+                + (
+                    stage_directions(ctx.db, data["current_stage"])
+                    if ctx and data["current_stage"] != "VISIT"
+                    else ""
+                )
             ),
         }
 
@@ -2051,6 +2222,11 @@ def observe_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
                 "final_response": (
                     f"Registration submitted (ID: {data.get('registration_id')}); "
                     "awaiting hospital staff verification."
+                    + (
+                        f" For in-person help, visit {place}."
+                        if ctx and (place := destination(ctx.db, "A-002"))
+                        else ""
+                    )
                 ),
             }
         return {
@@ -2069,6 +2245,7 @@ def observe_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
                 "current_journey_stage": "VISIT",
                 "final_response": (
                     f"Checked in for your hospital visit (Visit ID: {data.get('visit_id')})."
+                    + (appointment_directions(ctx.db, data.get("doctor_id")) if ctx else "")
                 ),
             }
         return {
@@ -2125,6 +2302,7 @@ def observe_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
                 f"Patients ahead of you: {data['position_ahead']}. "
                 f"Estimated wait time: ~{data['estimated_wait_minutes']} minutes "
                 f"({data['wait_time_disclaimer']})"
+                + (appointment_directions(ctx.db, data.get("doctor_id")) if ctx else "")
             ),
         }
 
@@ -2184,22 +2362,28 @@ def observe_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
             "final_response": (
                 f"Your follow-up is scheduled for {latest_fu['scheduled_date']} "
                 f"(status: {latest_fu['status']}).{notes_part}"
+                + (stage_directions(ctx.db, "FOLLOW_UP") if ctx else "")
             ),
         }
 
     if tool_name == "search_hospital_faq":
         sufficient = bool(data.get("sufficient_evidence"))
-        if ctx is not None:
+        located = entities.pop("_navigation_reply", None)
+        if not located and ctx is not None:
             located = location_reply(ctx.db, state["normalized_english_input"])
-            if located:
-                entities["_skip_llm_rewrite"] = True
-                return {
-                    "extracted_entities": entities,
-                    "final_response": f"{located} Is there anything else I can help you with?",
-                }
+        if located:
+            entities["_skip_llm_rewrite"] = True
+            return {"extracted_entities": entities, "final_response": located}
+        if not latest.get("success"):
+            entities["_skip_llm_rewrite"] = True
+            return {
+                "extracted_entities": entities,
+                "final_response": "I couldn't check hospital information. Please try again.",
+            }
         if sufficient:
             citations = data.get("citations") or []
-            snippets = " ".join(c["snippet"].strip() for c in citations[:2])
+            snippets = citations[0]["snippet"].strip()
+            entities["_skip_llm_rewrite"] = True
             return {
                 "extracted_entities": entities,
                 "final_response": f"{snippets} Is there anything else I can help you with?",
@@ -2208,16 +2392,13 @@ def observe_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         if _is_real_llm(_cfg(config).get("llm_provider")):
             if suggest_topics(question, limit=1):
                 return {"extracted_entities": entities}  # plan loads the whole topic next
-            answered = _llm_answer(state, _cfg(config), entities, "")
-            if answered is not None:
-                return answered
         return _missing_info_reply(
             state, entities, general=agent_intent == AgentIntent.GENERAL_GUIDANCE
         )
 
     if tool_name == "get_hospital_knowledge":
         text = (data.get("text") or "") if data.get("found") else ""
-        answered = _llm_answer(state, _cfg(config), entities, text)
+        answered = _llm_answer(state, _cfg(config), entities, text) if text else None
         if answered is not None:
             return answered
         return _missing_info_reply(
@@ -2284,6 +2465,8 @@ def respond_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         except ExternalServiceError:
             pass
 
+    if entities.get("_read_summary"):
+        draft_reply = f"{entities['_read_summary']}\n\nBooking\n{draft_reply}"
     return {"final_response": draft_reply}
 
 

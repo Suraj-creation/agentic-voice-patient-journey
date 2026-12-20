@@ -30,6 +30,7 @@ class CheckInPatientOutput(BaseModel):
     visit_id: str
     visit_status: str
     check_in_at: str
+    doctor_id: str | None = None
 
 
 class GetQueuePositionInput(BaseModel):
@@ -42,6 +43,7 @@ class GetQueuePositionOutput(BaseModel):
     found: bool
     visit_id: str | None = None
     visit_status: str | None = None
+    doctor_id: str | None = None
     ticket_code: str | None = None
     queue_status: str | None = None
     position_ahead: int | None = None
@@ -92,6 +94,7 @@ def _handle_check_in_patient(
         visit_id=str(visit.id),
         visit_status=visit.status.value,
         check_in_at=visit.check_in_at.isoformat(),
+        doctor_id=str(visit.doctor_id) if visit.doctor_id else None,
     )
 
 
@@ -114,6 +117,7 @@ def _handle_get_queue_position(
             visit_status=visit_status,
         )
 
+    visit = VisitService.get_for_actor(ctx.db, visit_id=visit_id, actor=ctx.actor)
     return GetQueuePositionOutput(
         summary=(
             f"Ticket {pos.queue_entry.ticket_code} is '{pos.queue_entry.status.value}' "
@@ -122,6 +126,7 @@ def _handle_get_queue_position(
         found=True,
         visit_id=str(visit_id),
         visit_status=visit_status,
+        doctor_id=str(visit.doctor_id) if visit.doctor_id else None,
         ticket_code=pos.queue_entry.ticket_code,
         queue_status=pos.queue_entry.status.value,
         position_ahead=pos.position_ahead,

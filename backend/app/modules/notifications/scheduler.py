@@ -9,7 +9,7 @@ from app.modules.notifications.service import NotificationService
 logger = logging.getLogger(__name__)
 
 
-def _tick() -> None:
+def run_scheduled_maintenance() -> None:
     with SessionLocal() as db:
         dispatched = NotificationService.dispatch_due_notifications(db)
         if dispatched:
@@ -24,7 +24,7 @@ async def notification_poll_loop(*, interval_seconds: int = 30) -> None:
     while True:
         try:
             # Blocking DB work runs off the event loop so requests are never stalled by a tick.
-            await asyncio.to_thread(_tick)
+            await asyncio.to_thread(run_scheduled_maintenance)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

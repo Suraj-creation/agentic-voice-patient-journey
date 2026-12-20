@@ -18,7 +18,7 @@ Block A, ground floor, open 24x7. See the pharmacy topic.
 Registration Desk, Billing and Cashier Counter, Admissions Desk, Financial Counselling and the Medical Records Office are all on the Ground Floor of Block A around the main lobby.
 
 ## Inpatient Tower (Block C)
-Floor 1: Day Care Unit. Floor 2: ICU and operation theatres. Floor 3: Maternity ward, labour rooms and NICU. Floor 4: General and pediatric wards. Floor 5: private and semi-private rooms.
+Floor 4: Day Care Unit. Floor 5: ICU and operation theatres. Floor 6: Maternity ward, labour rooms and NICU. Floor 7: General and pediatric wards. Floor 8: private and semi-private rooms.
 
 ## Finding your way
-The Help Desk in the Block A main lobby gives directions and escorts. Blocks A and B are linked by a covered walkway on every floor; Block C is reached by the Ground Floor corridor behind Block A. Signs use colour codes: blue for Block A, green for Block B and orange for Block C.
+The Help Desk in the Block A main lobby gives directions and escorts. Use the central lift and follow signs from the concourse to the destination block. The hospital map shows the rooms and public reception points on each floor.

@@ -9,6 +9,7 @@ import {
   FileText,
   HeartPulse,
   LayoutDashboard,
+  MapPin,
   Route,
   Stethoscope,
   Ticket,
@@ -63,7 +64,10 @@ export const PATIENT_NAV: NavGroup[] = [
     id: "find",
     label: "Find care",
     icon: Search,
-    items: [{ to: "/patient/doctors", label: "Doctors & departments", icon: Stethoscope }],
+    items: [
+      { to: "/patient/doctors", label: "Doctors & departments", icon: Stethoscope },
+      { to: "/hospital-map", label: "Hospital map", icon: MapPin },
+    ],
   },
   {
     id: "account",

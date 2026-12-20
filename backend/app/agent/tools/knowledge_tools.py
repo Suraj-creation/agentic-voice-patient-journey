@@ -1,14 +1,15 @@
 from typing import Any
 
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from app.agent.policies import ActionRiskTier
 from app.agent.tool_registry import RegisteredTool, ToolExecutionContext
-from app.core.exceptions import NotFoundError, ValidationDomainError
 from app.modules.auth.models import UserRole
 from app.modules.rag import topics as kb_topics
 from app.modules.rag.ingestion import KnowledgeIngestionService
 from app.modules.rag.lexical import tokenize
+from app.modules.rag.models import KnowledgeChunk, KnowledgeDocument
 from app.modules.rag.retriever import RAGRetriever
 
 ALL_AUTHENTICATED_ROLES = (
@@ -20,7 +21,7 @@ ALL_AUTHENTICATED_ROLES = (
 
 
 class KnowledgeSearchInput(BaseModel):
-    query: str = Field(min_length=2, max_length=500)
+    query: str = Field(min_length=2, max_length=2000)
     top_k: int | None = Field(default=None, ge=1, le=10)
     min_similarity: float | None = Field(default=None, ge=0.0, le=1.0)
 
@@ -340,23 +341,35 @@ class HospitalKnowledgeOutput(BaseModel):
 
 
 def _handle_get_hospital_knowledge(
-    _ctx: ToolExecutionContext, args: HospitalKnowledgeInput
+    ctx: ToolExecutionContext, args: HospitalKnowledgeInput
 ) -> HospitalKnowledgeOutput:
     slugs = kb_topics.topic_slugs()
     wanted = args.topic.strip().lower().replace(" ", "_").replace("-", "_")
     if wanted not in slugs:
         # The model may pass a question or an approximate name: route it by keywords.
         wanted = next((t for t in suggest_topics(args.topic, limit=1) if t in slugs), "")
-    try:
-        content = kb_topics.read_topic(wanted)
-    except (NotFoundError, ValidationDomainError):
+    if not wanted:
+        return HospitalKnowledgeOutput(found=False, available_topics=slugs)
+    KnowledgeIngestionService.ensure_seeded(ctx.db, embedding_provider=ctx.embedding_provider)
+    # The topic fallback follows the same approval rules as ranked retrieval.
+    rows = ctx.db.execute(
+        select(KnowledgeDocument.title, KnowledgeChunk.content)
+        .join(KnowledgeChunk, KnowledgeChunk.document_id == KnowledgeDocument.id)
+        .where(
+            KnowledgeDocument.category == wanted,
+            KnowledgeDocument.is_approved_source.is_(True),
+            KnowledgeDocument.source_key.startswith(f"{wanted}/"),
+        )
+        .order_by(KnowledgeDocument.source_key, KnowledgeChunk.chunk_index)
+    ).all()
+    if not rows:
         return HospitalKnowledgeOutput(found=False, available_topics=slugs)
     return HospitalKnowledgeOutput(
         found=True,
-        topic=content.topic,
-        title=content.title,
-        text=content.text,
-        sources=content.sources,
+        topic=wanted,
+        title=kb_topics.humanize(wanted),
+        text="\n\n".join(content for _, content in rows),
+        sources=list(dict.fromkeys(title for title, _ in rows)),
         available_topics=slugs,
     )
 
